@@ -57,6 +57,11 @@ void main() {
       _rec('/r/Other', FileKind.folder),
       _rec('/r/Other/holder_clip.stl', FileKind.stl),
       _rec('/r/loose.stl', FileKind.stl),
+      _rec('/r/Big', FileKind.folder),
+      for (var i = 1; i <= 5; i++)
+        _rec('/r/Big/note$i.txt', FileKind.text, text: 'zebrafish $i'),
+      _rec('/r/Other/Widgets', FileKind.folder),
+      _rec('/r/Other/Widgets/w.stl', FileKind.stl),
     ]) {
       db.upsert(r);
     }
@@ -64,6 +69,8 @@ void main() {
       '/r/Cat': FolderRole.category,
       '/r/Cat/Proj': FolderRole.project,
       '/r/Other': FolderRole.plain,
+      '/r/Big': FolderRole.project,
+      '/r/Other/Widgets': FolderRole.plain,
     });
     state = AppState(
       settings: Settings(),
@@ -153,22 +160,38 @@ void main() {
 
   testWidgets('clearing the field restores the unchanged grid', (t) async {
     await pumpScreen(t);
+    state.openFolder('/r/Other');
+    state.setIncludeSubfolders(true);
     state.setFilter(GridFilter.all);
     await t.pump();
     await type(t, 'holder');
     await type(t, '');
-    expect(find.byKey(const ValueKey('card:/r/Cat')), findsOneWidget);
-    expect(state.currentFolder, '/r');
+    expect(
+      find.byKey(const ValueKey('card:/r/Other/holder_clip.stl')),
+      findsOneWidget,
+    );
+    expect(state.currentFolder, '/r/Other');
+    expect(state.includeSubfolders, isTrue);
     expect(state.filter, GridFilter.all);
   });
 
   testWidgets('Esc clears the search', (t) async {
     await pumpScreen(t);
+    state.openFolder('/r/Other');
+    state.setIncludeSubfolders(true);
+    state.setFilter(GridFilter.all);
+    await t.pump();
     await type(t, 'holder');
     await t.sendKeyEvent(LogicalKeyboardKey.escape);
     await t.pump();
     expect(state.query, '');
-    expect(find.byKey(const ValueKey('card:/r/Cat')), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('card:/r/Other/holder_clip.stl')),
+      findsOneWidget,
+    );
+    expect(state.currentFolder, '/r/Other');
+    expect(state.includeSubfolders, isTrue);
+    expect(state.filter, GridFilter.all);
     expect(t.widget<TextField>(find.byType(TextField)).controller!.text, '');
   });
 
@@ -193,5 +216,66 @@ void main() {
     await pumpScreen(t);
     await type(t, 'holder');
     expect(identical(state.searchResults, state.searchResults), isTrue);
+  });
+
+  testWidgets('shortcuts still work after focus left the field', (t) async {
+    await pumpScreen(t);
+    final tf = t.widget<TextField>(find.byType(TextField));
+    await t.tap(find.byType(TextField));
+    await t.pump();
+    await type(t, 'holder');
+    expect(tf.focusNode!.hasFocus, isTrue);
+    // Click on empty area (details pane slot) -> field loses focus.
+    await t.tapAt(const Offset(1000, 900));
+    await t.pump();
+    await t.pump();
+    expect(tf.focusNode!.hasFocus, isFalse);
+    // Esc still clears the active query.
+    await t.sendKeyEvent(LogicalKeyboardKey.escape);
+    await t.pump();
+    expect(state.query, '');
+    // Cmd+F still focuses the field.
+    await t.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+    await t.sendKeyEvent(LogicalKeyboardKey.keyF);
+    await t.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+    await t.pump();
+    expect(tf.focusNode!.hasFocus, isTrue);
+  });
+
+  testWidgets('project row shows +K more beyond three matched files', (
+    t,
+  ) async {
+    await pumpScreen(t);
+    await type(t, 'zebrafish');
+    final row = find.byKey(const ValueKey('result:/r/Big'));
+    expect(
+      find.descendant(of: row, matching: find.textContaining('matched in')),
+      findsNWidgets(3),
+    );
+    expect(
+      find.descendant(of: row, matching: find.text('+2 more')),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('non-project folder hit shows the folder with its path', (
+    t,
+  ) async {
+    await pumpScreen(t);
+    await type(t, 'widgets');
+    final row = find.byKey(const ValueKey('result:/r/Other/Widgets'));
+    expect(row, findsOneWidget);
+    expect(
+      find.descendant(of: row, matching: find.text('Widgets')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: row, matching: find.text('Other/Widgets')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: row, matching: find.textContaining('matched in')),
+      findsNothing,
+    );
   });
 }

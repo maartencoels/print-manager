@@ -1,7 +1,6 @@
-import 'package:file_selector/file_selector.dart';
-
 import 'dart:async';
 
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -53,6 +52,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
 
   final _controller = TextEditingController();
   final _focus = FocusNode();
+  final _screenFocus = FocusNode(debugLabel: 'browser-screen');
   Timer? _timer;
 
   AppState get state => widget.state;
@@ -61,6 +61,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
   void initState() {
     super.initState();
     state.addListener(_syncField);
+    _focus.addListener(_reclaimFocus);
   }
 
   @override
@@ -68,7 +69,9 @@ class _BrowserScreenState extends State<BrowserScreen> {
     state.removeListener(_syncField);
     _timer?.cancel();
     _controller.dispose();
+    _focus.removeListener(_reclaimFocus);
     _focus.dispose();
+    _screenFocus.dispose();
     super.dispose();
   }
 
@@ -80,6 +83,17 @@ class _BrowserScreenState extends State<BrowserScreen> {
         !(_timer?.isActive ?? false)) {
       _controller.clear();
     }
+  }
+
+  /// When the field gives up focus and nothing else takes it, hand focus to
+  /// the screen node so Cmd+F and Esc keep working.
+  void _reclaimFocus() {
+    if (_focus.hasFocus) return;
+    scheduleMicrotask(() {
+      if (!mounted) return;
+      final f = FocusManager.instance.primaryFocus;
+      if (f == null || f is FocusScopeNode) _screenFocus.requestFocus();
+    });
   }
 
   void _onChanged(String text) {
@@ -117,6 +131,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
             },
           },
           child: Focus(
+            focusNode: _screenFocus,
             autofocus: true,
             child: Scaffold(
               body: Column(
@@ -223,6 +238,7 @@ class _TopBar extends StatelessWidget {
             child: TextField(
               controller: controller,
               focusNode: focusNode,
+              onTapOutside: (_) => focusNode.unfocus(),
               decoration: const InputDecoration(
                 hintText: 'Search',
                 prefixIcon: Icon(Icons.search),
