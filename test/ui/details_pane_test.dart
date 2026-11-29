@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -7,30 +6,14 @@ import 'package:print_browser/app/app_state.dart';
 import 'package:print_browser/app/settings.dart';
 import 'package:print_browser/core/file_kind.dart';
 import 'package:print_browser/index/index_db.dart';
-import 'package:print_browser/index/indexer.dart';
 import 'package:print_browser/index/records.dart';
 import 'package:print_browser/library/project_detection.dart';
-import 'package:print_browser/platform/file_actions.dart';
 import 'package:print_browser/server/local_server.dart';
 import 'package:print_browser/server/server_status.dart';
 import 'package:print_browser/ui/details_pane.dart';
 
+import '../fixtures/fakes.dart';
 import '../fixtures/fixtures.dart';
-
-class FakeActions implements FileActions {
-  final calls = <String>[];
-  Object? error;
-  @override
-  Future<void> open(String path) async {
-    calls.add('open:$path');
-    if (error != null) throw error!;
-  }
-
-  @override
-  Future<void> reveal(String path) async => calls.add('reveal:$path');
-  @override
-  dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
-}
 
 class FakeServer implements LocalServer {
   @override
@@ -41,27 +24,12 @@ class FakeServer implements LocalServer {
   dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
 }
 
-class FakeIndexer implements Indexer {
-  final overrides = <Map<String, bool>>[];
-  @override
-  Stream<void> get changes => const Stream.empty();
-  @override
-  void setOverrides(Map<String, bool> o) => overrides.add(o);
-  @override
-  Future<ScanStats> scan() async => const ScanStats();
-  @override
-  void dispose() {}
-  @override
-  dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
-}
-
 void main() {
   late Directory tmp;
   late String root;
   late IndexDb db;
   late AppState state;
   late FakeActions actions;
-  late List<List<String>> copied;
   late ValueNotifier<ServerStatus> server;
   late int retries;
 
@@ -138,7 +106,6 @@ void main() {
     );
     await state.chooseRoot(root);
     actions = FakeActions();
-    copied = [];
     server = ValueNotifier(const ServerStarting());
     retries = 0;
   });
@@ -161,7 +128,6 @@ void main() {
           body: DetailsPane(
             state: state,
             actions: actions,
-            copyToPasteboard: (paths) async => copied.add(paths),
             server: server,
             onRetryServer: () => retries++,
             previewBuilder: (uri) =>
@@ -205,22 +171,14 @@ void main() {
     expect(find.text('Select a file or folder'), findsOneWidget);
   });
 
-  testWidgets('STL shows name, size and actions, no Zip', (t) async {
+  testWidgets('STL shows name and size, no action buttons', (t) async {
     await pumpPane(t, 'loose.stl');
     expect(find.text('loose.stl'), findsOneWidget);
     expect(find.textContaining('1 B'), findsOneWidget);
-    expect(find.text('Open'), findsOneWidget);
-    expect(find.text('Show in Finder'), findsOneWidget);
-    expect(find.text('Copy'), findsOneWidget);
+    expect(find.byKey(const ValueKey('action-open')), findsNothing);
+    expect(find.byKey(const ValueKey('action-reveal')), findsNothing);
+    expect(find.byKey(const ValueKey('action-copy')), findsNothing);
     expect(find.text('Zip'), findsNothing);
-    await t.tap(find.text('Open'));
-    await t.tap(find.text('Show in Finder'));
-    await t.tap(find.text('Copy'));
-    await t.pump();
-    expect(actions.calls, ['open:$root/loose.stl', 'reveal:$root/loose.stl']);
-    expect(copied, [
-      ['$root/loose.stl'],
-    ]);
   });
 
   testWidgets('3D toggle loads the web preview only on demand', (t) async {
@@ -305,14 +263,6 @@ void main() {
     expect(find.text('Part of Proj'), findsOneWidget);
   });
 
-  testWidgets('open error shows snackbar', (t) async {
-    await pumpPane(t, 'loose.stl');
-    actions.error = FileActionException('no app');
-    await t.tap(find.text('Open'));
-    await t.pump();
-    expect(find.text('no app'), findsOneWidget);
-  });
-
   testWidgets('category offers Treat as project', (t) async {
     await pumpPane(t, 'Cat');
     expect(find.text('Treat as project'), findsOneWidget);
@@ -324,12 +274,9 @@ void main() {
     expect(state.settings.projectOverrides['$root/Cat'], true);
   });
 
-  testWidgets('unsupported type shows generic icon and actions', (t) async {
+  testWidgets('unsupported type shows generic icon', (t) async {
     await pumpPane(t, 'gadget.f3d');
     expect(find.byKey(const ValueKey('generic-icon')), findsOneWidget);
-    expect(find.text('Open'), findsOneWidget);
-    expect(find.text('Show in Finder'), findsOneWidget);
-    expect(find.text('Copy'), findsOneWidget);
   });
 
   for (final rel in ['loose.stl', 'doc.pdf']) {

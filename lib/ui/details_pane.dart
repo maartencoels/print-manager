@@ -18,8 +18,6 @@ import 'previews/pdf_preview.dart';
 import 'previews/text_preview.dart';
 import 'previews/web_preview.dart';
 
-typedef CopyToPasteboard = Future<void> Function(List<String> paths);
-
 Future<ThreeMfInfo?> _readThreeMfOffThread(String path) async {
   try {
     return await Isolate.run(() => readThreeMf(File(path).readAsBytesSync()));
@@ -33,7 +31,6 @@ class DetailsPane extends StatefulWidget {
     super.key,
     required this.state,
     required this.actions,
-    required this.copyToPasteboard,
     required this.server,
     this.onRetryServer,
     this.previewBuilder = defaultWebPreview,
@@ -41,7 +38,6 @@ class DetailsPane extends StatefulWidget {
 
   final AppState state;
   final FileActions actions;
-  final CopyToPasteboard copyToPasteboard;
 
   final ValueListenable<ServerStatus> server;
   final VoidCallback? onRetryServer;
@@ -90,7 +86,6 @@ class _DetailsPaneState extends State<DetailsPane> {
             const SizedBox(height: 4),
             ..._info(entry),
             const SizedBox(height: 8),
-            _actions(entry),
             ..._body(entry),
           ],
         );
@@ -217,30 +212,6 @@ class _DetailsPaneState extends State<DetailsPane> {
     } catch (e) {
       _snack('$e');
     }
-  }
-
-  Widget _actions(EntryRecord e) {
-    return Wrap(
-      spacing: 8,
-      runSpacing: 4,
-      children: [
-        FilledButton(
-          key: const ValueKey('action-open'),
-          onPressed: () => _guard(() => widget.actions.open(e.path)),
-          child: const Text('Open'),
-        ),
-        OutlinedButton(
-          key: const ValueKey('action-reveal'),
-          onPressed: () => _guard(() => widget.actions.reveal(e.path)),
-          child: const Text('Show in Finder'),
-        ),
-        OutlinedButton(
-          key: const ValueKey('action-copy'),
-          onPressed: () => _guard(() => widget.copyToPasteboard([e.path])),
-          child: const Text('Copy'),
-        ),
-      ],
-    );
   }
 
   // ---- type specific body ------------------------------------------------

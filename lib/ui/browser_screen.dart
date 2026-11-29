@@ -9,6 +9,7 @@ import '../app/app_state.dart';
 import '../platform/file_actions.dart';
 import '../platform/native_bridge.dart';
 import '../server/server_status.dart';
+import 'action_toolbar.dart';
 import 'details_pane.dart';
 import 'entry_grid.dart';
 import 'previews/web_preview.dart';
@@ -35,7 +36,7 @@ class BrowserScreen extends StatefulWidget {
   final AppState state;
   final DirectoryPicker pickDirectory;
 
-  /// Details pane collaborators; defaults are the real implementations.
+  /// Toolbar and details pane collaborators; defaults are the real implementations.
   final FileActions? fileActions;
   final CopyToPasteboard? copyToPasteboard;
   final ValueListenable<ServerStatus>? server;
@@ -204,9 +205,22 @@ class _BrowserScreenState extends State<BrowserScreen> {
                               onDragEnd: () => _endDrag(total),
                             ),
                             Expanded(
-                              child: state.query.trim().isEmpty
-                                  ? EntryGrid(state: state)
-                                  : SearchResults(state: state),
+                              child: Column(
+                                children: [
+                                  ActionToolbar(
+                                    state: state,
+                                    actions: fileActions ?? FileActions(),
+                                    copyToPasteboard:
+                                        copyToPasteboard ??
+                                        NativeBridge().copyToPasteboard,
+                                  ),
+                                  Expanded(
+                                    child: state.query.trim().isEmpty
+                                        ? EntryGrid(state: state)
+                                        : SearchResults(state: state),
+                                  ),
+                                ],
+                              ),
                             ),
                             PaneDivider(
                               key: const ValueKey('divider-details'),
@@ -222,9 +236,6 @@ class _BrowserScreenState extends State<BrowserScreen> {
                               child: DetailsPane(
                                 state: state,
                                 actions: fileActions ?? FileActions(),
-                                copyToPasteboard:
-                                    copyToPasteboard ??
-                                    NativeBridge().copyToPasteboard,
                                 server: server ?? _noServer,
                                 onRetryServer: onRetryServer,
                                 previewBuilder: previewBuilder,
