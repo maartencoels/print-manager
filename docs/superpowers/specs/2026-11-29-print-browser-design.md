@@ -35,7 +35,7 @@ It is also an experiment in building a desktop app in Dart.
 - Results that match inside a project folder (e.g. its README or PDF) surface the
   folder as the result, not only the individual file.
 - Actions: **Open** (default macOS app, i.e. the slicer for models), **Show in
-  Finder**, **Copy** (to the clipboard), **Zip** (projects/folders). Details are
+  Finder**, **Copy** (to the clipboard). Details are
   under Design → Actions.
 - Keep the index up to date without a file watcher: a quick full check on
   startup, a refresh of the opened folder (its direct contents, not existing
@@ -131,8 +131,7 @@ experimental; would turn the project into 3D-engine work.
 6. **3D viewer.** Embedded web view loading a bundled local HTML page with
    three.js (STLLoader / 3MFLoader). The Dart side passes the file to the page;
    orbit controls; neutral lighting.
-7. **Actions.** Open in default app (`open`), reveal in Finder (`open -R`), zip
-   a folder to a chosen location or the Desktop.
+7. **Actions.** Open in default app (`open`), reveal in Finder (`open -R`).
 
 ### The real collection (surveyed 2026-11-29)
 
@@ -156,7 +155,7 @@ Also present: folders holding a single file (`voor anderen/Karl/douche_scharnier
 The app **suggests** projects automatically, and the user can override any
 suggestion. A project is a folder treated as one unit: one card in the grid, a
 representative thumbnail, its README shown in the details pane, search hits
-inside it grouped under it, and zipped as a whole.
+inside it grouped under it.
 
 Default detection (builder may refine; it must handle the three shapes above):
 
@@ -203,8 +202,6 @@ when needed).
 - **Show in Finder**: `open -R`.
 - **Copy**: puts the file or folder on the macOS clipboard the way Finder does,
   so it can be pasted into Mail or Messages (needs a small native bridge).
-- **Zip**: folders and projects only; saves `<name>.zip` to a location the user
-  picks (defaulting to the Desktop).
 
 ### Distribution (call)
 

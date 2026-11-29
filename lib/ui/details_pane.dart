@@ -1,7 +1,6 @@
 import 'dart:io';
 import 'dart:isolate';
 
-import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
@@ -20,12 +19,6 @@ import 'previews/text_preview.dart';
 import 'previews/web_preview.dart';
 
 typedef CopyToPasteboard = Future<void> Function(List<String> paths);
-typedef DestinationPicker = Future<String?> Function();
-
-/// Asks for a folder, starting at the user's Desktop.
-Future<String?> pickDesktopDirectory() => getDirectoryPath(
-  initialDirectory: p.join(Platform.environment['HOME'] ?? '/', 'Desktop'),
-);
 
 Future<ThreeMfInfo?> _readThreeMfOffThread(String path) async {
   try {
@@ -43,7 +36,6 @@ class DetailsPane extends StatefulWidget {
     required this.copyToPasteboard,
     required this.server,
     this.onRetryServer,
-    this.pickDirectory = pickDesktopDirectory,
     this.previewBuilder = defaultWebPreview,
   });
 
@@ -53,7 +45,6 @@ class DetailsPane extends StatefulWidget {
 
   final ValueListenable<ServerStatus> server;
   final VoidCallback? onRetryServer;
-  final DestinationPicker pickDirectory;
   final WebPreviewBuilder previewBuilder;
 
   @override
@@ -218,7 +209,6 @@ class _DetailsPaneState extends State<DetailsPane> {
   }
 
   Widget _actions(EntryRecord e) {
-    final isFolder = e.kind == FileKind.folder;
     return Wrap(
       spacing: 8,
       runSpacing: 4,
@@ -238,42 +228,9 @@ class _DetailsPaneState extends State<DetailsPane> {
           onPressed: () => _guard(() => widget.copyToPasteboard([e.path])),
           child: const Text('Copy'),
         ),
-        if (isFolder)
-          OutlinedButton(
-            key: const ValueKey('action-zip'),
-            onPressed: _zipping ? null : () => _zip(e.path),
-            child: _zipping
-                ? const Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      SizedBox(
-                        width: 14,
-                        height: 14,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      ),
-                      SizedBox(width: 8),
-                      Text('Zipping…'),
-                    ],
-                  )
-                : const Text('Zip'),
-          ),
       ],
     );
   }
-
-  bool _zipping = false;
-
-  Future<void> _zip(String folder) => _guard(() async {
-    final dest = await widget.pickDirectory();
-    if (dest == null) return;
-    if (mounted) setState(() => _zipping = true);
-    try {
-      final zip = await widget.actions.zipFolder(folder, dest);
-      _snack('Created $zip');
-    } finally {
-      if (mounted) setState(() => _zipping = false);
-    }
-  });
 
   // ---- type specific body ------------------------------------------------
 

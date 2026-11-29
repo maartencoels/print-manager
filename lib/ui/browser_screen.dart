@@ -28,7 +28,6 @@ class BrowserScreen extends StatefulWidget {
     this.copyToPasteboard,
     this.server,
     this.onRetryServer,
-    this.pickZipDestination = pickDesktopDirectory,
     this.previewBuilder = defaultWebPreview,
   });
 
@@ -40,7 +39,6 @@ class BrowserScreen extends StatefulWidget {
   final CopyToPasteboard? copyToPasteboard;
   final ValueListenable<ServerStatus>? server;
   final VoidCallback? onRetryServer;
-  final DirectoryPicker pickZipDestination;
   final WebPreviewBuilder previewBuilder;
 
   @override
@@ -114,7 +112,6 @@ class _BrowserScreenState extends State<BrowserScreen> {
     final copyToPasteboard = widget.copyToPasteboard;
     final server = widget.server;
     final onRetryServer = widget.onRetryServer;
-    final pickZipDestination = widget.pickZipDestination;
     final previewBuilder = widget.previewBuilder;
     return ListenableBuilder(
       listenable: state,
@@ -172,7 +169,6 @@ class _BrowserScreenState extends State<BrowserScreen> {
                                 NativeBridge().copyToPasteboard,
                             server: server ?? _noServer,
                             onRetryServer: onRetryServer,
-                            pickDirectory: pickZipDestination,
                             previewBuilder: previewBuilder,
                           ),
                         ),

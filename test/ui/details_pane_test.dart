@@ -20,8 +20,6 @@ import '../fixtures/fixtures.dart';
 class FakeActions implements FileActions {
   final calls = <String>[];
   Object? error;
-  String zipResult = '/dest/Proj.zip';
-  Completer<void>? zipGate;
   @override
   Future<void> open(String path) async {
     calls.add('open:$path');
@@ -30,14 +28,6 @@ class FakeActions implements FileActions {
 
   @override
   Future<void> reveal(String path) async => calls.add('reveal:$path');
-  @override
-  Future<String> zipFolder(String folder, String destDir) async {
-    calls.add('zip:$folder:$destDir');
-    await zipGate?.future;
-    if (error != null) throw error!;
-    return zipResult;
-  }
-
   @override
   dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
 }
@@ -74,7 +64,6 @@ void main() {
   late List<List<String>> copied;
   late ValueNotifier<ServerStatus> server;
   late int retries;
-  String? picked;
 
   EntryRecord rec(String path, FileKind kind, {int size = 2048}) {
     final f = File(path);
@@ -152,7 +141,6 @@ void main() {
     copied = [];
     server = ValueNotifier(const ServerStarting());
     retries = 0;
-    picked = '/dest';
   });
 
   tearDown(() {
@@ -176,7 +164,6 @@ void main() {
             copyToPasteboard: (paths) async => copied.add(paths),
             server: server,
             onRetryServer: () => retries++,
-            pickDirectory: () async => picked,
             previewBuilder: (uri) =>
                 Text('WEB $uri', key: const ValueKey('web')),
           ),
@@ -246,9 +233,7 @@ void main() {
     expect(find.text('WEB http://x/file?p=$root/doc.pdf'), findsOneWidget);
   });
 
-  testWidgets('project shows README markdown, models, zip and override', (
-    t,
-  ) async {
+  testWidgets('project shows README markdown, models and override', (t) async {
     await pumpPane(t, 'Proj');
     expect(find.text('Hello readme'), findsOneWidget); // rendered, no '#'
     expect(find.text('plain notes'), findsNothing);
@@ -258,10 +243,7 @@ void main() {
     await t.pump();
     expect(actions.calls, ['open:$root/Proj/files/b.3mf']);
 
-    await t.tap(find.text('Zip'));
-    await t.pump();
-    expect(actions.calls.last, 'zip:$root/Proj:/dest');
-    expect(find.text('Created /dest/Proj.zip'), findsOneWidget);
+    expect(find.text('Zip'), findsNothing);
 
     expect(find.text('Reset to automatic'), findsNothing);
     await t.runAsync(() async {
@@ -287,38 +269,6 @@ void main() {
     );
     expect(find.byKey(ValueKey('doc:$root/NoReadme/z.md')), findsOneWidget);
     expect(find.text('steps'), findsNothing);
-  });
-
-  testWidgets('zip cancel does nothing, zip error shows snackbar', (t) async {
-    await pumpPane(t, 'Proj');
-    picked = null;
-    await t.tap(find.text('Zip'));
-    await t.pump();
-    expect(actions.calls, isEmpty);
-    picked = '/dest';
-    actions.error = FileActionException('disk full');
-    await t.tap(find.text('Zip'));
-    await t.pump();
-    expect(find.text('disk full'), findsOneWidget);
-    expect(t.takeException(), isNull);
-  });
-
-  testWidgets('zip shows a Zipping state and disables the button', (t) async {
-    await pumpPane(t, 'Proj');
-    picked = '/dest';
-    actions.zipGate = Completer<void>();
-    await t.tap(find.text('Zip'));
-    await t.pump();
-    expect(find.text('Zipping…'), findsOneWidget);
-    final btn = t.widget<OutlinedButton>(
-      find.byKey(const ValueKey('action-zip')),
-    );
-    expect(btn.onPressed, isNull);
-    actions.zipGate!.complete();
-    await t.pump();
-    await t.pump();
-    expect(find.text('Zipping…'), findsNothing);
-    expect(find.text('Created /dest/Proj.zip'), findsOneWidget);
   });
 
   testWidgets('part folder shows a note instead of Treat as project', (
