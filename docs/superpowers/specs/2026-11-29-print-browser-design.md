@@ -3,6 +3,11 @@
 Date: 2026-11-29
 Status: approved 2026-11-29
 
+> **Update 2026-11-29:** the read-only rule was the MVP. The app is now the
+> user's 3D model organizer (see `2026-11-29-file-organizing-design.md`), and
+> Zip is removed (see `2026-11-29-ui-fixes-design.md`). Sections below that
+> say otherwise are superseded by those designs.
+
 ## Intent
 
 A local macOS app that puts a visual, searchable layer over an existing folder
