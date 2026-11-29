@@ -140,6 +140,7 @@ void _rasterize(Mesh mesh, int size, int maxTriangles, Uint8List pixels) {
     if (px1 > size - 1) px1 = size - 1;
     if (py1 > size - 1) py1 = size - 1;
 
+    var drawn = false;
     for (var py = py0; py <= py1; py++) {
       final qy = py + 0.5;
       for (var px = px0; px <= px1; px++) {
@@ -156,6 +157,24 @@ void _rasterize(Mesh mesh, int size, int maxTriangles, Uint8List pixels) {
         pixels[p] = r;
         pixels[p + 1] = g;
         pixels[p + 2] = b;
+        drawn = true;
+      }
+    }
+    if (!drawn) {
+      // Sub-pixel triangle that missed every pixel centre: splat its centroid
+      // so dense meshes do not lose coverage.
+      final cxp = ((x0 + x1 + x2) / 3).floor();
+      final cyp = ((y0 + y1s + y2) / 3).floor();
+      if (cxp >= 0 && cyp >= 0 && cxp < size && cyp < size) {
+        final z = (ad + bd + cd) / 3;
+        final i = cyp * size + cxp;
+        if (z < depth[i]) {
+          depth[i] = z;
+          final p = i * 3;
+          pixels[p] = r;
+          pixels[p + 1] = g;
+          pixels[p + 2] = b;
+        }
       }
     }
   }
@@ -172,7 +191,12 @@ bool _finite(Float32List v, int o) {
 /// keeping aspect ratio. Smaller images are not upscaled.
 /// Throws [FormatException] if [encoded] cannot be decoded.
 Uint8List downscaleImage(Uint8List encoded, {int size = 256}) {
-  final decoded = img.decodeImage(encoded);
+  img.Image? decoded;
+  try {
+    decoded = img.decodeImage(encoded);
+  } catch (e) {
+    throw FormatException('Cannot decode image: $e');
+  }
   if (decoded == null) {
     throw const FormatException('Cannot decode image');
   }

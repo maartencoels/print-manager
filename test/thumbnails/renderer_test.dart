@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -76,29 +77,74 @@ void main() {
     expect(model, greaterThan(500));
   });
 
-  test('1,000,000 triangle mesh renders in under 3 s', () {
-    const n = 1000000;
-    final v = Float32List(n * 9);
-    for (var i = 0; i < n; i++) {
-      final gx = (i % 1000).toDouble(), gy = ((i ~/ 1000) % 1000).toDouble();
-      final z = (gx * 0.01) + (gy * 0.005);
-      final o = i * 9;
-      v[o] = gx;
-      v[o + 1] = gy;
-      v[o + 2] = z;
-      v[o + 3] = gx + 0.9;
-      v[o + 4] = gy;
-      v[o + 5] = z;
-      v[o + 6] = gx;
-      v[o + 7] = gy + 0.9;
-      v[o + 8] = z + 0.1;
+  test('1,000,000 triangle sphere renders fast and fills the frame', () {
+    const seg = 1000, rings = 500; // 2 * seg * rings = 1,000,000 triangles
+    final v = Float32List(2 * seg * rings * 9);
+    var o = 0;
+    void put(double th, double ph) {
+      v[o++] = 50 * math.sin(ph) * math.cos(th);
+      v[o++] = 50 * math.sin(ph) * math.sin(th);
+      v[o++] = 50 * math.cos(ph);
+    }
+
+    for (var r = 0; r < rings; r++) {
+      final p0 = math.pi * r / rings, p1 = math.pi * (r + 1) / rings;
+      for (var s = 0; s < seg; s++) {
+        final t0 = 2 * math.pi * s / seg, t1 = 2 * math.pi * (s + 1) / seg;
+        put(t0, p0);
+        put(t1, p0);
+        put(t0, p1);
+        put(t1, p0);
+        put(t1, p1);
+        put(t0, p1);
+      }
     }
     final mesh = Mesh(v);
+    expect(mesh.triangleCount, 1000000);
     final sw = Stopwatch()..start();
     final png = renderMeshThumbnail(mesh);
     sw.stop();
+    // ignore: avoid_print
+    print('sphere 1M render ms: ${sw.elapsedMilliseconds}');
     expect(sw.elapsedMilliseconds, lessThan(3000));
-    expect(img.decodePng(png)!.width, 256);
+    final im = img.decodePng(png)!;
+    final bg = rgb(im, 0, 0);
+    final shades = <int>{};
+    var filled = 0;
+    for (var y = 0; y < 256; y++) {
+      for (var x = 0; x < 256; x++) {
+        final c = rgb(im, x, y);
+        if (c != bg) {
+          filled++;
+          shades.add(c);
+        }
+      }
+    }
+    expect(filled, greaterThan(256 * 256 * 0.5)); // disc ~ 55% of frame
+    expect(shades.length, greaterThanOrEqualTo(2));
+  });
+
+  test('large post-stride triangles are filled correctly', () {
+    // 4000 big triangles (each ~100x100 px) laid over the same region.
+    const n = 4000;
+    final v = Float32List(n * 9);
+    for (var i = 0; i < n; i++) {
+      final z = (i % 10).toDouble();
+      v.setAll(i * 9, [0, 0, z, 20, 0, z, 0, 20, z + 5]);
+    }
+    final sw = Stopwatch()..start();
+    final im = img.decodePng(renderMeshThumbnail(Mesh(v)))!;
+    sw.stop();
+    // ignore: avoid_print
+    print('big triangles render ms: ${sw.elapsedMilliseconds}');
+    final bg = rgb(im, 0, 0);
+    var filled = 0;
+    for (var y = 0; y < 256; y++) {
+      for (var x = 0; x < 256; x++) {
+        if (rgb(im, x, y) != bg) filled++;
+      }
+    }
+    expect(filled, greaterThan(10000));
   });
 
   test('degenerate meshes give a valid background PNG', () {
@@ -128,6 +174,14 @@ void main() {
   test('downscaleImage rejects undecodable bytes', () {
     expect(
       () => downscaleImage(Uint8List.fromList([1, 2, 3])),
+      throwsFormatException,
+    );
+  });
+
+  test('downscaleImage rejects a truncated PNG', () {
+    final png = img.encodePng(img.Image(width: 300, height: 300));
+    expect(
+      () => downscaleImage(Uint8List.sublistView(png, 0, png.length ~/ 2)),
       throwsFormatException,
     );
   });
