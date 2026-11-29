@@ -2,7 +2,8 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 
-import '../../server/local_server.dart';
+import '../../server/server_status.dart';
+import 'viewer_unavailable.dart';
 import 'web_preview.dart';
 
 /// Thumbnail first; the WebView viewer only loads once "3D" is toggled on.
@@ -12,12 +13,14 @@ class ModelPreview extends StatefulWidget {
     required this.path,
     required this.thumbPath,
     required this.server,
+    this.onRetry,
     required this.webPreview,
   });
 
   final String path;
   final String? thumbPath;
-  final LocalServer? server;
+  final ServerStatus server;
+  final VoidCallback? onRetry;
   final WebPreviewBuilder webPreview;
 
   @override
@@ -35,14 +38,17 @@ class _ModelPreviewState extends State<ModelPreview> {
 
   @override
   Widget build(BuildContext context) {
-    final server = widget.server;
+    final status = widget.server;
+    final server = status is ServerReady ? status.server : null;
     final thumb = widget.thumbPath;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         SizedBox(
           height: 260,
-          child: _show3d && server != null
+          child: _show3d && status is ServerFailed
+              ? ViewerUnavailable(failure: status, onRetry: widget.onRetry)
+              : _show3d && server != null
               ? widget.webPreview(server.viewerUri(widget.path))
               : thumb == null
               ? const Center(child: Icon(Icons.view_in_ar, size: 64))
@@ -58,9 +64,14 @@ class _ModelPreviewState extends State<ModelPreview> {
           alignment: Alignment.centerLeft,
           child: FilterChip(
             key: const ValueKey('toggle-3d'),
-            label: Text(server == null ? '3D (starting viewer...)' : '3D'),
+            label: Text(switch (status) {
+              ServerStarting() => '3D (starting viewer...)',
+              ServerFailed() => '3D (unavailable)',
+              ServerReady() => '3D',
+            }),
             selected: _show3d,
-            onSelected: server == null
+            // Enabled when failed too, so the error and Retry are reachable.
+            onSelected: status is ServerStarting
                 ? null
                 : (v) => setState(() => _show3d = v),
           ),

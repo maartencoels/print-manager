@@ -12,7 +12,7 @@ import '../formats/three_mf.dart';
 import '../index/records.dart';
 import '../library/project_detection.dart';
 import '../platform/file_actions.dart';
-import '../server/local_server.dart';
+import '../server/server_status.dart';
 import 'previews/image_preview.dart';
 import 'previews/model_preview.dart';
 import 'previews/pdf_preview.dart';
@@ -42,6 +42,7 @@ class DetailsPane extends StatefulWidget {
     required this.actions,
     required this.copyToPasteboard,
     required this.server,
+    this.onRetryServer,
     this.pickDirectory = pickDesktopDirectory,
     this.previewBuilder = defaultWebPreview,
   });
@@ -50,8 +51,8 @@ class DetailsPane extends StatefulWidget {
   final FileActions actions;
   final CopyToPasteboard copyToPasteboard;
 
-  /// Null while the local server is starting.
-  final ValueListenable<LocalServer?> server;
+  final ValueListenable<ServerStatus> server;
+  final VoidCallback? onRetryServer;
   final DestinationPicker pickDirectory;
   final WebPreviewBuilder previewBuilder;
 
@@ -107,6 +108,7 @@ class _DetailsPaneState extends State<DetailsPane> {
             path: e.path,
             thumbPath: e.thumbPath,
             server: server,
+            onRetry: widget.onRetryServer,
             webPreview: widget.previewBuilder,
           ),
         ];
@@ -115,6 +117,7 @@ class _DetailsPaneState extends State<DetailsPane> {
           PdfPreview(
             path: e.path,
             server: server,
+            onRetry: widget.onRetryServer,
             webPreview: widget.previewBuilder,
           ),
         ];

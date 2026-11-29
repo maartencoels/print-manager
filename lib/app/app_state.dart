@@ -94,6 +94,9 @@ class AppState extends ChangeNotifier {
     if (!_disposed) notifyListeners();
   }
 
+  /// Surfaces an error from outside the state (e.g. the preview server).
+  void reportError(Object e) => _fail(e);
+
   void dismissError() {
     lastError = null;
     notifyListeners();

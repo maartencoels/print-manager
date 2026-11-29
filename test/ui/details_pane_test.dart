@@ -11,6 +11,7 @@ import 'package:print_browser/index/records.dart';
 import 'package:print_browser/library/project_detection.dart';
 import 'package:print_browser/platform/file_actions.dart';
 import 'package:print_browser/server/local_server.dart';
+import 'package:print_browser/server/server_status.dart';
 import 'package:print_browser/ui/details_pane.dart';
 
 import '../fixtures/fixtures.dart';
@@ -68,7 +69,8 @@ void main() {
   late AppState state;
   late FakeActions actions;
   late List<List<String>> copied;
-  late ValueNotifier<LocalServer?> server;
+  late ValueNotifier<ServerStatus> server;
+  late int retries;
   String? picked;
 
   EntryRecord rec(String path, FileKind kind, {int size = 2048}) {
@@ -145,7 +147,8 @@ void main() {
     await state.chooseRoot(root);
     actions = FakeActions();
     copied = [];
-    server = ValueNotifier(null);
+    server = ValueNotifier(const ServerStarting());
+    retries = 0;
     picked = '/dest';
   });
 
@@ -169,6 +172,7 @@ void main() {
             actions: actions,
             copyToPasteboard: (paths) async => copied.add(paths),
             server: server,
+            onRetryServer: () => retries++,
             pickDirectory: () async => picked,
             previewBuilder: (uri) =>
                 Text('WEB $uri', key: const ValueKey('web')),
@@ -211,7 +215,7 @@ void main() {
       t.widget<FilterChip>(find.byKey(const ValueKey('toggle-3d'))).onSelected,
       isNull,
     );
-    server.value = FakeServer();
+    server.value = ServerReady(FakeServer());
     await t.pump();
     await t.tap(find.byKey(const ValueKey('toggle-3d')));
     await t.pump();
@@ -234,7 +238,7 @@ void main() {
   testWidgets('PDF uses the file URI web preview', (t) async {
     write('doc.pdf');
     db.upsert(rec('$root/doc.pdf', FileKind.pdf));
-    server.value = FakeServer();
+    server.value = ServerReady(FakeServer());
     await pumpPane(t, 'doc.pdf');
     expect(find.text('WEB http://x/file?p=$root/doc.pdf'), findsOneWidget);
   });
@@ -322,4 +326,21 @@ void main() {
     expect(find.text('Show in Finder'), findsOneWidget);
     expect(find.text('Copy'), findsOneWidget);
   });
+
+  for (final rel in ['loose.stl', 'doc.pdf']) {
+    testWidgets('failed server shows message and Retry for $rel', (t) async {
+      write('doc.pdf');
+      db.upsert(rec('$root/doc.pdf', FileKind.pdf));
+      server.value = ServerFailed('port in use');
+      await pumpPane(t, rel);
+      if (rel.endsWith('.stl')) {
+        await t.tap(find.byKey(const ValueKey('toggle-3d')));
+        await t.pump();
+      }
+      expect(find.text('Viewer unavailable: port in use'), findsOneWidget);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      await t.tap(find.byKey(const ValueKey('viewer-retry')));
+      expect(retries, 1);
+    });
+  }
 }

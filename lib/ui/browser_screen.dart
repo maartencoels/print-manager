@@ -5,13 +5,13 @@ import 'package:material_ui/material_ui.dart';
 import '../app/app_state.dart';
 import '../platform/file_actions.dart';
 import '../platform/native_bridge.dart';
-import '../server/local_server.dart';
+import '../server/server_status.dart';
 import 'details_pane.dart';
 import 'entry_grid.dart';
 import 'previews/web_preview.dart';
 import 'folder_tree.dart';
 
-final _noServer = ValueNotifier<LocalServer?>(null);
+final _noServer = ValueNotifier<ServerStatus>(const ServerStarting());
 
 typedef DirectoryPicker = Future<String?> Function();
 
@@ -23,6 +23,7 @@ class BrowserScreen extends StatelessWidget {
     this.fileActions,
     this.copyToPasteboard,
     this.server,
+    this.onRetryServer,
     this.pickZipDestination = pickDesktopDirectory,
     this.previewBuilder = defaultWebPreview,
   });
@@ -33,7 +34,8 @@ class BrowserScreen extends StatelessWidget {
   /// Details pane collaborators; defaults are the real implementations.
   final FileActions? fileActions;
   final CopyToPasteboard? copyToPasteboard;
-  final ValueListenable<LocalServer?>? server;
+  final ValueListenable<ServerStatus>? server;
+  final VoidCallback? onRetryServer;
   final DirectoryPicker pickZipDestination;
   final WebPreviewBuilder previewBuilder;
 
@@ -70,6 +72,7 @@ class BrowserScreen extends StatelessWidget {
                         copyToPasteboard:
                             copyToPasteboard ?? NativeBridge().copyToPasteboard,
                         server: server ?? _noServer,
+                        onRetryServer: onRetryServer,
                         pickDirectory: pickZipDestination,
                         previewBuilder: previewBuilder,
                       ),

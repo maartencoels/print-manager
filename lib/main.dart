@@ -14,6 +14,7 @@ import 'index/indexer.dart';
 import 'platform/file_actions.dart';
 import 'platform/native_bridge.dart';
 import 'server/local_server.dart';
+import 'server/server_status.dart';
 import 'ui/browser_screen.dart';
 
 Future<void> main() async {
@@ -75,9 +76,10 @@ class PrintBrowserApp extends StatefulWidget {
 }
 
 class _PrintBrowserAppState extends State<PrintBrowserApp> {
-  final _server = ValueNotifier<LocalServer?>(null);
+  final _server = ValueNotifier<ServerStatus>(const ServerStarting());
   final _actions = FileActions();
   String? _serverRoot;
+  int _generation = 0;
   bool _disposed = false;
 
   @override
@@ -90,10 +92,23 @@ class _PrintBrowserAppState extends State<PrintBrowserApp> {
   void _syncServer() {
     final root = widget.state.root;
     if (root == _serverRoot) return;
+    _startServer(root);
+  }
+
+  void _closeServer(LocalServer s) {
+    unawaited(
+      s.close().catchError((Object e) {
+        debugPrint('Print Browser: could not close local server: $e');
+      }),
+    );
+  }
+
+  void _startServer(String? root) {
     _serverRoot = root;
+    final gen = ++_generation;
     final old = _server.value;
-    _server.value = null;
-    old?.close();
+    _server.value = const ServerStarting();
+    if (old is ServerReady) _closeServer(old.server);
     if (root == null) return;
     LocalServer.start(
           root: root,
@@ -101,22 +116,29 @@ class _PrintBrowserAppState extends State<PrintBrowserApp> {
               (await rootBundle.load(a)).buffer.asUint8List(),
         )
         .then((s) {
-          if (_disposed || _serverRoot != root) {
-            s.close();
+          if (_disposed || gen != _generation) {
+            _closeServer(s); // stale start (root changed or retried meanwhile)
           } else {
-            _server.value = s;
+            _server.value = ServerReady(s);
           }
         })
         .catchError((Object e) {
+          if (_disposed || gen != _generation) return;
           debugPrint('Print Browser: could not start local server: $e');
+          _server.value = ServerFailed(e);
+          widget.state.reportError('Could not start the preview server: $e');
         });
   }
+
+  void _retryServer() => _startServer(widget.state.root);
 
   @override
   void dispose() {
     _disposed = true;
+    _generation++;
     widget.state.removeListener(_syncServer);
-    _server.value?.close();
+    final s = _server.value;
+    if (s is ServerReady) _closeServer(s.server);
     _server.dispose();
     super.dispose();
   }
@@ -133,6 +155,7 @@ class _PrintBrowserAppState extends State<PrintBrowserApp> {
         fileActions: _actions,
         copyToPasteboard: widget.bridge.copyToPasteboard,
         server: _server,
+        onRetryServer: _retryServer,
       ),
     );
   }
