@@ -1,4 +1,7 @@
+import 'dart:convert';
 import 'dart:typed_data';
+
+import 'package:archive/archive.dart';
 
 /// Unit tetrahedron: 4 triangles, 9 doubles (3 vertices) each.
 const List<List<double>> unitTetra = [
@@ -43,4 +46,87 @@ String asciiStl(List<List<double>> triangles) {
   }
   b.writeln('endsolid test');
   return b.toString();
+}
+
+String _xmlEscape(String s) => s
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;');
+
+/// Builds a 3MF archive with one tetra mesh per name in [objectNames]
+/// (one unnamed object if empty). With [viaRels] the thumbnail is also
+/// referenced from `_rels/.rels`.
+Uint8List threeMf({
+  Map<String, String> metadata = const {},
+  List<String> objectNames = const [],
+  Uint8List? thumbnail,
+  String thumbnailPath = 'Metadata/thumbnail.png',
+  bool viaRels = false,
+}) {
+  final b = StringBuffer(
+    '<?xml version="1.0" encoding="UTF-8"?>\n'
+    '<model unit="millimeter" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">\n',
+  );
+  metadata.forEach((k, v) {
+    b.writeln('<metadata name="${_xmlEscape(k)}">${_xmlEscape(v)}</metadata>');
+  });
+  b.writeln('<resources>');
+  final names = objectNames.isEmpty ? <String?>[null] : objectNames;
+  for (var i = 0; i < names.length; i++) {
+    final name = names[i];
+    b.writeln(
+      '<object id="${i + 1}" type="model"'
+      '${name == null ? '' : ' name="${_xmlEscape(name)}"'}><mesh><vertices>',
+    );
+    final verts = <List<double>>[];
+    final tris = <List<int>>[];
+    for (final t in unitTetra) {
+      final idx = <int>[];
+      for (var v = 0; v < 3; v++) {
+        final p = [t[v * 3], t[v * 3 + 1], t[v * 3 + 2]];
+        var at = verts.indexWhere(
+          (q) => q[0] == p[0] && q[1] == p[1] && q[2] == p[2],
+        );
+        if (at < 0) {
+          verts.add(p);
+          at = verts.length - 1;
+        }
+        idx.add(at);
+      }
+      tris.add(idx);
+    }
+    for (final v in verts) {
+      b.writeln('<vertex x="${v[0]}" y="${v[1]}" z="${v[2]}"/>');
+    }
+    b.writeln('</vertices><triangles>');
+    for (final t in tris) {
+      b.writeln('<triangle v1="${t[0]}" v2="${t[1]}" v3="${t[2]}"/>');
+    }
+    b.writeln('</triangles></mesh></object>');
+  }
+  b.writeln('</resources><build>');
+  for (var i = 0; i < names.length; i++) {
+    b.writeln('<item objectid="${i + 1}"/>');
+  }
+  b.writeln('</build></model>');
+
+  final archive = Archive();
+  void add(String path, List<int> data) =>
+      archive.addFile(ArchiveFile(path, data.length, data));
+  add('3D/3dmodel.model', utf8.encode(b.toString()));
+  if (viaRels) {
+    add(
+      '_rels/.rels',
+      utf8.encode(
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/>'
+        '<Relationship Target="/$thumbnailPath" Id="rel1" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/thumbnail"/>'
+        '</Relationships>',
+      ),
+    );
+  }
+  if (thumbnail != null) add(thumbnailPath, thumbnail);
+  return Uint8List.fromList(ZipEncoder().encode(archive));
 }
