@@ -26,7 +26,9 @@ final _attrRe = RegExp('([\\w:.-]+)\\s*=\\s*(?:"([^"]*)"|\'([^\']*)\')');
 final _metadataRe = RegExp(
   '<metadata\\b([^>]*?)(?:/>|>([\\s\\S]*?)</metadata>)',
 );
-final _objectRe = RegExp(r'<object\b([^>]*?)(/>|>([\s\S]*?)</object>)');
+final _objectTagRe = RegExp(r'<object\b([^>]*)>');
+final _objectBodyRe = RegExp(r'<object\b([^>]*?)(?:/>|>([\s\S]*?)</object>)');
+final _metadataTagRe = RegExp(r'<metadata\b([^>]*)>');
 final _vertexRe = RegExp(r'<vertex\b([^>]*)>');
 final _triangleRe = RegExp(r'<triangle\b([^>]*)>');
 final _componentRe = RegExp(r'<component\b([^>]*)>');
@@ -86,7 +88,14 @@ String _text(ArchiveFile f) {
   }
 }
 
-Uint8List _bytes(ArchiveFile f) => Uint8List.fromList(f.content as List<int>);
+Uint8List? _bytes(ArchiveFile f) {
+  try {
+    final b = Uint8List.fromList(f.content as List<int>);
+    return b.isEmpty ? null : b; // empty = failed decode or useless
+  } catch (_) {
+    return null; // corrupt entry: degrade gracefully
+  }
+}
 
 ThreeMfInfo readThreeMf(Uint8List bytes) {
   final archive = _open(bytes);
@@ -102,14 +111,26 @@ ThreeMfInfo readThreeMf(Uint8List bytes) {
   }
 
   final names = <String>[];
-  for (final m in _objectRe.allMatches(xml)) {
+  for (final m in _objectTagRe.allMatches(xml)) {
     final name = _attrs(m[1]!)['name'];
     if (name != null && name.isNotEmpty) names.add(_decode(name));
+  }
+  final settings = _file(archive, 'Metadata/model_settings.config');
+  if (settings != null) {
+    for (final m in _metadataTagRe.allMatches(_text(settings))) {
+      final a = _attrs(m[1]!);
+      final key = a['key'];
+      final value = a['value'];
+      if ((key == 'name' || key == 'plater_name') && value != null) {
+        final v = _decode(value).trim();
+        if (v.isNotEmpty) names.add(v);
+      }
+    }
   }
 
   return ThreeMfInfo(
     metadata: metadata,
-    objectNames: names,
+    objectNames: names.toSet().toList(),
     thumbnail: _findThumbnail(archive),
   );
 }
@@ -117,12 +138,17 @@ ThreeMfInfo readThreeMf(Uint8List bytes) {
 Uint8List? _findThumbnail(Archive archive) {
   final rels = _file(archive, '_rels/.rels');
   if (rels != null) {
-    for (final m in _relRe.allMatches(_text(rels))) {
-      final a = _attrs(m[1]!);
-      if (a['Type'] == _thumbRelType && a['Target'] != null) {
-        final f = _file(archive, a['Target']!);
-        if (f != null) return _bytes(f);
+    try {
+      for (final m in _relRe.allMatches(_text(rels))) {
+        final a = _attrs(m[1]!);
+        if (a['Type'] == _thumbRelType && a['Target'] != null) {
+          final f = _file(archive, a['Target']!);
+          final b = f == null ? null : _bytes(f);
+          if (b != null) return b;
+        }
       }
+    } on FormatException {
+      // unreadable rels: fall through to well-known paths
     }
   }
   final fixed = _file(archive, 'Metadata/thumbnail.png');
@@ -142,8 +168,34 @@ Uint8List? _findThumbnail(Archive archive) {
 
 // --- mesh -----------------------------------------------------------------
 
+/// Growable typed buffers (avoid boxed double and int lists).
+class _F32 {
+  Float32List data = Float32List(256);
+  int length = 0;
+
+  void add(double v) {
+    if (length == data.length) {
+      data = Float32List(data.length * 2)..setRange(0, length, data);
+    }
+    data[length++] = v;
+  }
+}
+
+class _U32 {
+  Uint32List data = Uint32List(256);
+  int length = 0;
+
+  void add(int v) {
+    if (length == data.length) {
+      data = Uint32List(data.length * 2)..setRange(0, length, data);
+    }
+    data[length++] = v;
+  }
+}
+
 class _Obj {
-  final List<double> verts = []; // local mesh triangles, 9 per triangle
+  final _F32 verts = _F32(); // xyz per vertex
+  final _U32 tris = _U32(); // 3 indices per triangle
   final List<_Comp> components = [];
 }
 
@@ -165,8 +217,7 @@ List<double>? _parseTransform(String? s) {
   return v.length == 12 ? v : null;
 }
 
-/// Applies [a] after [b]: result = b then a (row-vector convention:
-/// p' = p * b * a).
+/// p' = p * b * a (row-vector convention): [b] applies first, then [a].
 List<double>? _compose(List<double>? b, List<double>? a) {
   if (b == null) return a;
   if (a == null) return b;
@@ -185,30 +236,98 @@ List<double>? _compose(List<double>? b, List<double>? a) {
   return r;
 }
 
+/// Scans `name="value"` pairs in [s] without allocating a map. [onAttr]
+/// receives the name and the value range.
+void _scanAttrs(
+  String s,
+  void Function(String name, int start, int end) onAttr,
+) {
+  final n = s.length;
+  var i = 0;
+  while (i < n) {
+    // Skip to start of a name.
+    while (i < n && !_isNameChar(s.codeUnitAt(i))) {
+      i++;
+    }
+    final ns = i;
+    while (i < n && _isNameChar(s.codeUnitAt(i))) {
+      i++;
+    }
+    if (i == ns) break;
+    final name = s.substring(ns, i);
+    while (i < n && s.codeUnitAt(i) == 0x20) {
+      i++;
+    }
+    if (i >= n || s.codeUnitAt(i) != 0x3D) continue;
+    i++;
+    while (i < n && s.codeUnitAt(i) == 0x20) {
+      i++;
+    }
+    if (i >= n) break;
+    final q = s.codeUnitAt(i);
+    if (q != 0x22 && q != 0x27) continue;
+    final vs = ++i;
+    while (i < n && s.codeUnitAt(i) != q) {
+      i++;
+    }
+    onAttr(name, vs, i);
+    i++;
+  }
+}
+
+bool _isNameChar(int c) =>
+    (c >= 0x30 && c <= 0x39) ||
+    (c >= 0x41 && c <= 0x5A) ||
+    (c >= 0x61 && c <= 0x7A) ||
+    c == 0x5F ||
+    c == 0x3A ||
+    c == 0x2E ||
+    c == 0x2D;
+
 Map<String, _Obj> _parseObjects(String xml) {
   final out = <String, _Obj>{};
-  for (final m in _objectRe.allMatches(xml)) {
+  for (final m in _objectBodyRe.allMatches(xml)) {
     final id = _attrs(m[1]!)['id'];
-    final body = m[3];
+    final body = m[2];
     if (id == null || body == null) continue;
     final obj = _Obj();
-    final vs = <double>[];
+    var vertexCount = 0;
     for (final v in _vertexRe.allMatches(body)) {
-      final a = _attrs(v[1]!);
-      vs
-        ..add(double.tryParse(a['x'] ?? '') ?? 0)
-        ..add(double.tryParse(a['y'] ?? '') ?? 0)
-        ..add(double.tryParse(a['z'] ?? '') ?? 0);
+      final a = v[1]!;
+      var x = 0.0, y = 0.0, z = 0.0;
+      _scanAttrs(a, (name, s, e) {
+        if (name == 'x') {
+          x = double.tryParse(a.substring(s, e)) ?? 0;
+        } else if (name == 'y') {
+          y = double.tryParse(a.substring(s, e)) ?? 0;
+        } else if (name == 'z') {
+          z = double.tryParse(a.substring(s, e)) ?? 0;
+        }
+      });
+      obj.verts
+        ..add(x)
+        ..add(y)
+        ..add(z);
+      vertexCount++;
     }
     for (final t in _triangleRe.allMatches(body)) {
-      final a = _attrs(t[1]!);
-      final idx = [a['v1'], a['v2'], a['v3']].map((s) => int.tryParse(s ?? ''));
-      if (idx.any((i) => i == null || i < 0 || i * 3 + 2 >= vs.length)) {
-        continue;
-      }
-      for (final i in idx) {
-        obj.verts.addAll([vs[i! * 3], vs[i * 3 + 1], vs[i * 3 + 2]]);
-      }
+      final a = t[1]!;
+      var v1 = -1, v2 = -1, v3 = -1;
+      _scanAttrs(a, (name, s, e) {
+        if (name == 'v1') {
+          v1 = int.tryParse(a.substring(s, e)) ?? -1;
+        } else if (name == 'v2') {
+          v2 = int.tryParse(a.substring(s, e)) ?? -1;
+        } else if (name == 'v3') {
+          v3 = int.tryParse(a.substring(s, e)) ?? -1;
+        }
+      });
+      if (v1 < 0 || v2 < 0 || v3 < 0) continue;
+      if (v1 >= vertexCount || v2 >= vertexCount || v3 >= vertexCount) continue;
+      obj.tris
+        ..add(v1)
+        ..add(v2)
+        ..add(v3);
     }
     for (final c in _componentRe.allMatches(body)) {
       final a = _attrs(c[1]!);
@@ -242,17 +361,22 @@ Mesh readThreeMfMesh(Uint8List bytes) {
     return models[key] = f == null ? <String, _Obj>{} : _parseObjects(_text(f));
   }
 
-  final out = <double>[];
+  final out = _F32();
 
   void emit(String path, String id, List<double>? tf, int depth) {
     final obj = modelAt(path)?[id];
     if (obj == null || depth > 16) return;
-    final v = obj.verts;
-    if (tf == null) {
-      out.addAll(v);
-    } else {
-      for (var i = 0; i + 2 < v.length; i += 3) {
-        final x = v[i], y = v[i + 1], z = v[i + 2];
+    final v = obj.verts.data;
+    final t = obj.tris.data;
+    for (var i = 0; i < obj.tris.length; i++) {
+      final o = t[i] * 3;
+      final x = v[o], y = v[o + 1], z = v[o + 2];
+      if (tf == null) {
+        out
+          ..add(x)
+          ..add(y)
+          ..add(z);
+      } else {
         out
           ..add(x * tf[0] + y * tf[3] + z * tf[6] + tf[9])
           ..add(x * tf[1] + y * tf[4] + z * tf[7] + tf[10])
@@ -271,7 +395,7 @@ Mesh readThreeMfMesh(Uint8List bytes) {
 
   final items = _itemRe.allMatches(mainXml).toList();
   if (items.isEmpty) {
-    for (final id in models['']!.keys) {
+    for (final id in models['']!.keys.toList()) {
       emit('', id, null, 0);
     }
   } else {
@@ -287,5 +411,7 @@ Mesh readThreeMfMesh(Uint8List bytes) {
       );
     }
   }
-  return Mesh(Float32List.fromList(out));
+  return Mesh(
+    Float32List.sublistView(out.data, 0, out.length - out.length % 9),
+  );
 }

@@ -63,6 +63,7 @@ Uint8List threeMf({
   Uint8List? thumbnail,
   String thumbnailPath = 'Metadata/thumbnail.png',
   bool viaRels = false,
+  String? modelSettings,
 }) {
   final b = StringBuffer(
     '<?xml version="1.0" encoding="UTF-8"?>\n'
@@ -128,5 +129,8 @@ Uint8List threeMf({
     );
   }
   if (thumbnail != null) add(thumbnailPath, thumbnail);
+  if (modelSettings != null) {
+    add('Metadata/model_settings.config', utf8.encode(modelSettings));
+  }
   return Uint8List.fromList(ZipEncoder().encode(archive));
 }

@@ -117,4 +117,63 @@ void main() {
     expect(m.triangleCount, 1);
     expect(m.bounds.minX, 5);
   });
+
+  test('truncated zip throws FormatException', () {
+    final full = threeMf(thumbnail: png, objectNames: ['A']);
+    for (final cut in [full.length ~/ 2, full.length - 10, 30]) {
+      expect(
+        () => readThreeMf(Uint8List.sublistView(full, 0, cut)),
+        throwsFormatException,
+        reason: 'cut at $cut',
+      );
+    }
+  });
+
+  test('corrupt thumbnail entry degrades to null', () {
+    final big = Uint8List.fromList(List.filled(400, 7));
+    final bytes = threeMf(thumbnail: big);
+    final s = String.fromCharCodes(bytes);
+    const name = 'Metadata/thumbnail.png';
+    final hdr = s.indexOf(name) - 30;
+    final dataStart = hdr + 30 + name.length;
+    for (var i = dataStart; i < dataStart + 6; i++) {
+      bytes[i] = 0xFF; // invalid deflate stream
+    }
+    final info = readThreeMf(bytes);
+    expect(info.thumbnail, isNull);
+  });
+
+  test('reads names from Bambu model_settings.config', () {
+    final info = readThreeMf(
+      threeMf(
+        objectNames: ['Star'],
+        modelSettings: '''<config>
+<object id="1"><metadata key="name" value="Star"/><metadata key="extruder" value="1"/></object>
+<object id="2"><metadata key="name" value="Tom &amp; Jerry"/></object>
+<object id="3"><metadata key="name" value=""/></object>
+<plate><metadata key="plater_id" value="1"/><metadata key="plater_name" value="Plate A"/></plate>
+</config>''',
+      ),
+    );
+    expect(info.objectNames, ['Star', 'Tom & Jerry', 'Plate A']);
+  });
+
+  test('large inline mesh keeps reading correct and bounded', () {
+    const n = 20000;
+    final b = StringBuffer('<model><resources><object id="1"><mesh><vertices>');
+    for (var i = 0; i < n; i++) {
+      b.write('<vertex x="$i" y="0" z="0"/>');
+    }
+    b.write('</vertices><triangles>');
+    for (var i = 0; i + 2 < n; i++) {
+      b.write('<triangle v1="$i" v2="${i + 1}" v3="${i + 2}"/>');
+    }
+    b.write(
+      '</triangles></mesh></object></resources>'
+      '<build><item objectid="1"/></build></model>',
+    );
+    final bytes = _zip({'3D/3dmodel.model': b.toString()});
+    expect(readThreeMfMesh(bytes).triangleCount, n - 2);
+    expect(readThreeMf(bytes).objectNames, isEmpty);
+  });
 }
