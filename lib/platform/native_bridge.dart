@@ -4,7 +4,7 @@ import 'package:flutter/services.dart';
 /// macos/Runner/NativeBridge.swift).
 class NativeBridge {
   NativeBridge([MethodChannel? channel])
-      : _channel = channel ?? const MethodChannel('print_browser/native');
+    : _channel = channel ?? const MethodChannel('print_browser/native');
 
   final MethodChannel _channel;
 

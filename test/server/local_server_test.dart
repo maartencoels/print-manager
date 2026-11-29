@@ -45,19 +45,54 @@ void main() {
   });
 
   test('serves a file with special characters', () async {
-    final (code, type, body) =
-        await get(server.fileUri('$root/sub/Hot+End & 180°.stl'));
+    final (code, type, body) = await get(
+      server.fileUri('$root/sub/Hot+End & 180°.stl'),
+    );
     expect(code, 200);
     expect(type, startsWith('model/stl'));
     expect(body, bytes);
   });
 
-  test('rejects outside, traversal, symlink escape and sibling prefix',
-      () async {
-    expect((await get(server.fileUri('${tmp.path}/outside.stl'))).$1, 403);
-    expect((await get(server.fileUri('$root/../outside.stl'))).$1, 403);
-    expect((await get(server.fileUri('$root/escape/outside.stl'))).$1, 403);
-    expect((await get(server.fileUri('${tmp.path}/root2.stl'))).$1, 403);
+  test(
+    'rejects outside, traversal, symlink escape and sibling prefix',
+    () async {
+      expect((await get(server.fileUri('${tmp.path}/outside.stl'))).$1, 403);
+      expect((await get(server.fileUri('$root/../outside.stl'))).$1, 403);
+      expect((await get(server.fileUri('$root/escape/outside.stl'))).$1, 403);
+      expect((await get(server.fileUri('${tmp.path}/root2.stl'))).$1, 403);
+    },
+  );
+
+  test('missing file outside root is 403, inside root 404', () async {
+    expect((await get(server.fileUri('${tmp.path}/nope.stl'))).$1, 403);
+    expect((await get(server.fileUri('$root/../nope.stl'))).$1, 403);
+  });
+
+  test('asset path traversal variants are 404', () async {
+    final t = server.viewerUri('$root/x.stl').pathSegments.first;
+    for (final tail in [
+      '..%2F..%2Fpubspec.yaml',
+      '%2e%2e/%2e%2e/pubspec.yaml',
+      '..%5C..%5Cpubspec.yaml',
+      '%2e%2e%2fvendor%2fthree.module.js',
+      'vendor%2F..%2F..%2F..%2Fpubspec.yaml',
+    ]) {
+      final uri = Uri.parse(
+        'http://127.0.0.1:${server.fileUri(root).port}'
+        '/$t/viewer/$tail',
+      );
+      expect((await get(uri)).$1, 404, reason: tail);
+    }
+  });
+
+  test('odd collection names round-trip', () async {
+    final dir = '$root/custom gcode ';
+    await Directory(dir).create();
+    final path = '$dir/Hot+End, Fix & 180°.stl';
+    await File(path).writeAsBytes(bytes);
+    final (code, _, body) = await get(server.fileUri(path));
+    expect(code, 200);
+    expect(body, bytes);
   });
 
   test('missing file inside root is 404', () async {
@@ -73,18 +108,22 @@ void main() {
   test('viewer asset served with js content type', () async {
     final base = server.viewerUri('$root/sub/Hot+End & 180°.stl');
     final js = base.replace(
-        pathSegments: [base.pathSegments.first, 'viewer', 'viewer.js'],
-        query: '');
+      pathSegments: [base.pathSegments.first, 'viewer', 'viewer.js'],
+      query: '',
+    );
     final (code, type, body) = await get(js);
     expect(code, 200);
     expect(type, startsWith('text/javascript'));
     expect(body, isNotEmpty);
-    final vendor = base.replace(pathSegments: [
-      base.pathSegments.first,
-      'viewer',
-      'vendor',
-      'three.module.js'
-    ], query: '');
+    final vendor = base.replace(
+      pathSegments: [
+        base.pathSegments.first,
+        'viewer',
+        'vendor',
+        'three.module.js',
+      ],
+      query: '',
+    );
     expect((await get(vendor)).$1, 200);
   });
 

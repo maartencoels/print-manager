@@ -19,7 +19,9 @@ class LocalServer {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     final rnd = Random.secure();
     final token = List.generate(
-        16, (_) => rnd.nextInt(256).toRadixString(16).padLeft(2, '0')).join();
+      16,
+      (_) => rnd.nextInt(256).toRadixString(16).padLeft(2, '0'),
+    ).join();
     return LocalServer._(server, token, _canonical(root), loadAsset);
   }
 
@@ -29,20 +31,20 @@ class LocalServer {
   final Future<Uint8List> Function(String) _loadAsset;
 
   Uri fileUri(String filePath) => Uri(
-        scheme: 'http',
-        host: '127.0.0.1',
-        port: _server.port,
-        pathSegments: [_token, 'file'],
-        queryParameters: {'path': filePath},
-      );
+    scheme: 'http',
+    host: '127.0.0.1',
+    port: _server.port,
+    pathSegments: [_token, 'file'],
+    queryParameters: {'path': filePath},
+  );
 
   Uri viewerUri(String filePath) => Uri(
-        scheme: 'http',
-        host: '127.0.0.1',
-        port: _server.port,
-        pathSegments: [_token, 'viewer', 'index.html'],
-        queryParameters: {'file': fileUri(filePath).toString()},
-      );
+    scheme: 'http',
+    host: '127.0.0.1',
+    port: _server.port,
+    pathSegments: [_token, 'viewer', 'index.html'],
+    queryParameters: {'file': fileUri(filePath).toString()},
+  );
 
   Future<void> close() => _server.close(force: true);
 
@@ -53,6 +55,23 @@ class LocalServer {
     } on FileSystemException {
       return abs;
     }
+  }
+
+  /// Resolves symlinks of the longest existing ancestor of [canonical] and
+  /// re-appends the missing tail, so missing paths compare correctly
+  /// (e.g. /var vs /private/var).
+  static String _resolveLenient(String canonical) {
+    var existing = canonical;
+    final tail = <String>[];
+    while (FileSystemEntity.typeSync(existing) ==
+        FileSystemEntityType.notFound) {
+      final parent = p.dirname(existing);
+      if (parent == existing) return canonical;
+      tail.insert(0, p.basename(existing));
+      existing = parent;
+    }
+    final resolved = File(existing).resolveSymbolicLinksSync();
+    return p.joinAll([resolved, ...tail]);
   }
 
   bool _insideRoot(String path) => path == _root || p.isWithin(_root, path);
@@ -81,14 +100,26 @@ class LocalServer {
   }
 
   Future<void> _serveAsset(HttpRequest req, List<String> rel) async {
-    if (rel.any((s) => s.isEmpty || s == '.' || s == '..')) {
-      return _fail(req, HttpStatus.notFound);
+    if (rel.any(
+      (s) =>
+          s.isEmpty ||
+          s == '.' ||
+          s == '..' ||
+          s.contains('/') ||
+          s.contains('\\') ||
+          s.contains('\u0000'),
+    )) {
+      return await _fail(req, HttpStatus.notFound);
+    }
+    final assetPath = p.posix.normalize('assets/viewer/${rel.join('/')}');
+    if (!assetPath.startsWith('assets/viewer/')) {
+      return await _fail(req, HttpStatus.notFound);
     }
     final Uint8List data;
     try {
-      data = await _loadAsset('assets/viewer/${rel.join('/')}');
+      data = await _loadAsset(assetPath);
     } catch (_) {
-      return _fail(req, HttpStatus.notFound);
+      return await _fail(req, HttpStatus.notFound);
     }
     req.response
       ..headers.contentType = _contentType(rel.last)
@@ -101,12 +132,11 @@ class LocalServer {
     if (path == null || path.isEmpty || !p.isAbsolute(path)) {
       return _fail(req, HttpStatus.notFound);
     }
-    final canonical = p.canonicalize(path);
-    if (FileSystemEntity.typeSync(canonical) != FileSystemEntityType.file) {
-      return _fail(req, HttpStatus.notFound);
+    final resolved = _resolveLenient(p.canonicalize(path));
+    if (!_insideRoot(resolved)) return await _fail(req, HttpStatus.forbidden);
+    if (FileSystemEntity.typeSync(resolved) != FileSystemEntityType.file) {
+      return await _fail(req, HttpStatus.notFound);
     }
-    final resolved = File(canonical).resolveSymbolicLinksSync();
-    if (!_insideRoot(resolved)) return _fail(req, HttpStatus.forbidden);
     final file = File(resolved);
     req.response
       ..headers.contentType = _contentType(resolved)

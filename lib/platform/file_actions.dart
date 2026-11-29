@@ -4,7 +4,9 @@ import 'package:archive/archive_io.dart';
 import 'package:path/path.dart' as p;
 
 typedef ProcessRunner = Future<ProcessResult> Function(
-    String exe, List<String> args);
+  String exe,
+  List<String> args,
+);
 
 class FileActionException implements Exception {
   FileActionException(this.message);
@@ -26,8 +28,9 @@ class FileActions {
     final result = await _run('/usr/bin/open', args);
     if (result.exitCode != 0) {
       throw FileActionException(
-          'Could not $what ${args.last} (exit code ${result.exitCode}): '
-          '${result.stderr}');
+        'Could not $what ${args.last} (exit code ${result.exitCode}): '
+        '${result.stderr}',
+      );
     }
   }
 
@@ -38,6 +41,12 @@ class FileActions {
   /// open and nothing is held fully in memory. Never writes into [folder]
   /// unless the caller picked it as [destDir].
   Future<String> zipFolder(String folder, String destDir) async {
+    if (p.equals(p.canonicalize(destDir), p.canonicalize(folder)) ||
+        p.isWithin(p.canonicalize(folder), p.canonicalize(destDir))) {
+      throw FileActionException(
+        'Destination $destDir is inside the folder being zipped',
+      );
+    }
     final name = p.basename(p.normalize(folder));
     final parent = p.dirname(p.normalize(folder));
     var zipPath = p.join(destDir, '$name.zip');
@@ -48,8 +57,12 @@ class FileActions {
     try {
       await _addDir(encoder, Directory(folder), parent);
     } catch (_) {
-      await encoder.close();
-      await File(zipPath).delete();
+      try {
+        await encoder.close();
+        await File(zipPath).delete();
+      } catch (_) {
+        // Keep the original error.
+      }
       rethrow;
     }
     await encoder.close();
@@ -61,7 +74,10 @@ class FileActions {
       FileSystemEntityType.notFound;
 
   Future<void> _addDir(
-      ZipFileEncoder encoder, Directory dir, String parent) async {
+    ZipFileEncoder encoder,
+    Directory dir,
+    String parent,
+  ) async {
     final entries = await dir.list(followLinks: false).toList()
       ..sort((a, b) => a.path.compareTo(b.path));
     for (final e in entries) {
