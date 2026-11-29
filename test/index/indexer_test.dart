@@ -1,0 +1,270 @@
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:image/image.dart' as img;
+import 'package:print_browser/core/file_kind.dart';
+import 'package:print_browser/index/index_db.dart';
+import 'package:print_browser/index/indexer.dart';
+import 'package:print_browser/library/project_detection.dart';
+
+import '../fixtures/fixtures.dart';
+
+Uint8List jpg() =>
+    Uint8List.fromList(img.encodeJpg(img.Image(width: 8, height: 8)));
+Uint8List png() =>
+    Uint8List.fromList(img.encodePng(img.Image(width: 8, height: 8)));
+
+void main() {
+  late Directory tree;
+  late Directory thumbs;
+  late String root;
+  late IndexDb db;
+  late Indexer indexer;
+  late List<(String, ExtractEvent)> events;
+  var pdfThrowsFor = <String>{};
+
+  Future<void> setUpTree(Map<String, Object> files) async {
+    tree = await makeTree(files);
+    thumbs = await Directory.systemTemp.createTemp('pb_thumbs');
+    root = tree.path;
+    db = IndexDb.memory(root: root);
+    events = [];
+    pdfThrowsFor = {};
+    indexer = Indexer(
+      root: root,
+      db: db,
+      thumbsDir: '${thumbs.path}/thumbs',
+      pdfText: (path) async {
+        if (pdfThrowsFor.any(path.endsWith)) throw StateError('boom');
+        return 'pdf words';
+      },
+      onExtract: (path, e) => events.add((path, e)),
+    );
+  }
+
+  tearDown(() async {
+    indexer.dispose();
+    db.close();
+    await tree.delete(recursive: true);
+    await thumbs.delete(recursive: true);
+  });
+
+  Map<String, Object> basicTree() => {
+    'p/files/a.stl': binaryStl(unitTetra),
+    'p/images/x_preview_featured.jpg': jpg(),
+    'p/README.txt': 'hello readme',
+    'p/m.3mf': threeMf(metadata: {'Title': 'Dragon Bracket'}),
+    'p/doc.pdf': 'pdf',
+    '.DS_Store': 'x',
+  };
+
+  void bump(String path) {
+    final f = File(path);
+    f.setLastModifiedSync(f.lastModifiedSync().add(const Duration(seconds: 5)));
+  }
+
+  test('first scan indexes everything except hidden files', () async {
+    await setUpTree(basicTree());
+    final s = await indexer.scan();
+    // folders: p, p/files, p/images; files: 5
+    expect(s.added, 8);
+    expect(s.updated + s.removed + s.failed, 0);
+    expect(db.get('$root/.DS_Store'), isNull);
+    expect(db.get(root), isNull);
+    final a = db.get('$root/p/files/a.stl')!;
+    expect(File(a.thumbPath!).existsSync(), isTrue);
+    expect(db.search('pdf words').single.path, '$root/p');
+    expect(db.search('dragon').single.path, '$root/p');
+    expect(db.search('hello').single.path, '$root/p');
+    expect(db.roleOf('$root/p'), FolderRole.project);
+    // Featured image wins as the project thumbnail.
+    final img = db.get('$root/p/images/x_preview_featured.jpg')!;
+    expect(db.get('$root/p')!.thumbPath, img.thumbPath);
+    // Nothing written below the root.
+    expect(
+      tree
+          .listSync(recursive: true)
+          .map((e) => e.path)
+          .where((e) => e.contains('.png') || e.contains('.tmp')),
+      isEmpty,
+    );
+  });
+
+  test('unchanged rescan does nothing and parses nothing', () async {
+    await setUpTree(basicTree());
+    await indexer.scan();
+    events.clear();
+    final s = await indexer.scan();
+    expect([s.added, s.updated, s.removed, s.failed], [0, 0, 0, 0]);
+    expect(events, isEmpty);
+  });
+
+  test('modified file counts as updated', () async {
+    await setUpTree(basicTree());
+    await indexer.scan();
+    File('$root/p/README.txt').writeAsStringSync('changed words');
+    bump('$root/p/README.txt');
+    final s = await indexer.scan();
+    expect(s.updated, 1);
+    expect(s.added, 0);
+    expect(db.search('changed').length, 1);
+  });
+
+  test('deleted folder removes its entries', () async {
+    await setUpTree(basicTree());
+    await indexer.scan();
+    Directory('$root/p/files').deleteSync(recursive: true);
+    final s = await indexer.scan();
+    expect(s.removed, 2); // folder + a.stl
+    expect(db.descendants('$root/p/files'), isEmpty);
+    expect(db.get('$root/p/files'), isNull);
+  });
+
+  test('corrupt files are indexed without thumb or text', () async {
+    await setUpTree({
+      'w/bad.stl': Uint8List.fromList(List.generate(10, (i) => i * 17 + 3)),
+      'w/bad.3mf': 'not a zip',
+      'w/ok.pdf': 'pdf',
+      'w/bad.pdf': 'pdf',
+      'w/good.stl': binaryStl(unitTetra),
+    });
+    pdfThrowsFor = {'bad.pdf'};
+    final s = await indexer.scan();
+    expect(s.failed, 3);
+    expect(s.added, 6); // failed files are still counted as added
+    for (final n in ['bad.stl', 'bad.3mf', 'bad.pdf']) {
+      final e = db.get('$root/w/$n')!;
+      expect(e.thumbPath, isNull);
+      expect(e.text, '');
+    }
+    expect(db.get('$root/w/good.stl')!.thumbPath, isNotNull);
+    expect(db.search('pdf words').single.path, '$root/w');
+  });
+
+  test('odd names are indexed and searchable', () async {
+    await setUpTree({
+      'custom gcode /Hot+End, Fix & 180°.stl': binaryStl(unitTetra),
+    });
+    await indexer.scan();
+    expect(db.search('hot end'), hasLength(1));
+  });
+
+  test('refreshFolder only diffs direct children', () async {
+    await setUpTree(basicTree());
+    await indexer.scan();
+    File('$root/p/new.stl').writeAsBytesSync(binaryStl(unitTetra));
+    File('$root/p/extra').createSync(recursive: true); // placeholder, replaced
+    File('$root/p/extra').deleteSync();
+    Directory('$root/p/extra').createSync();
+    File('$root/p/extra/b.stl').writeAsBytesSync(binaryStl(unitTetra));
+    final old = db.get('$root/p/files/a.stl')!;
+    File('$root/p/files/a.stl')
+        .writeAsBytesSync(binaryStl([...unitTetra, unitTetra.first]));
+    bump('$root/p/files/a.stl');
+
+    final s = await indexer.refreshFolder('$root/p');
+    expect(s.added, 3); // new.stl, extra, extra/b.stl
+    expect(s.updated, 0);
+    expect(db.get('$root/p/new.stl'), isNotNull);
+    expect(db.get('$root/p/extra/b.stl')!.thumbPath, isNotNull);
+    final stale = db.get('$root/p/files/a.stl')!;
+    expect(stale.size, old.size);
+    expect(stale.mtimeMs, old.mtimeMs);
+
+    final full = await indexer.scan();
+    expect(full.updated, 1);
+  });
+
+  test('refreshFolder removes deleted children', () async {
+    await setUpTree(basicTree());
+    await indexer.scan();
+    Directory('$root/p/images').deleteSync(recursive: true);
+    final s = await indexer.refreshFolder('$root/p');
+    expect(s.removed, 2);
+    expect(db.get('$root/p/images'), isNull);
+  });
+
+  test('moved model is not re-rendered', () async {
+    await setUpTree(basicTree());
+    await indexer.scan();
+    Directory('$root/q').createSync();
+    File('$root/p/files/a.stl').renameSync('$root/q/a.stl'); // keeps mtime
+    events.clear();
+    await indexer.scan();
+    expect(db.get('$root/p/files/a.stl'), isNull);
+    expect(File(db.get('$root/q/a.stl')!.thumbPath!).existsSync(), isTrue);
+    expect(events, [('$root/q/a.stl', ExtractEvent.thumbnailCacheHit)]);
+  });
+
+  test('renamed folder drops old paths', () async {
+    await setUpTree(basicTree());
+    await indexer.scan();
+    Directory('$root/p').renameSync('$root/p2');
+    await indexer.scan();
+    expect(
+      db.descendants(root).where((e) => e.path.startsWith('$root/p/')),
+      isEmpty,
+    );
+    expect(db.get('$root/p2/files/a.stl'), isNotNull);
+    expect(db.roleOf('$root/p2'), FolderRole.project);
+  });
+
+  test('folder thumbnail falls back through 3MF thumb then STL', () async {
+    await setUpTree({
+      'a/x.stl': binaryStl(unitTetra),
+      'b/x.stl': binaryStl(unitTetra),
+      'b/y.3mf': threeMf(thumbnail: png()),
+    });
+    await indexer.scan();
+    expect(db.get('$root/a')!.thumbPath, db.get('$root/a/x.stl')!.thumbPath);
+    expect(db.get('$root/b')!.thumbPath, db.get('$root/b/y.3mf')!.thumbPath);
+  });
+
+  test('overrides recompute roles and emit changes', () async {
+    await setUpTree({
+      'c/a/x.stl': binaryStl(unitTetra),
+      'c/b/y.stl': binaryStl(unitTetra),
+    });
+    await indexer.scan();
+    expect(db.roleOf('$root/c'), FolderRole.category);
+    final changed = indexer.changes.first;
+    indexer.setOverrides({'$root/c': true});
+    await changed;
+    expect(db.roleOf('$root/c'), FolderRole.project);
+  });
+
+  test(
+    'concurrent scans are serialized and share the queued follow-up',
+    () async {
+      await setUpTree(basicTree());
+      final a = indexer.scan();
+      await Future<void>.delayed(Duration.zero); // `a` is now running
+      final b = indexer.scan();
+      final c = indexer.scan();
+      expect(identical(b, c), isTrue);
+      final sa = await a;
+      final sb = await b;
+      expect(sa.added, 8);
+      expect(sb.added, 0);
+    },
+  );
+
+  test('2,500 files rescan unchanged in under a second', () async {
+    await setUpTree({for (var i = 0; i < 2500; i++) 'd${i % 50}/f$i.dat': 'x'});
+    final first = await indexer.scan();
+    expect(first.added, 2550);
+    final sw = Stopwatch()..start();
+    final s = await indexer.scan();
+    sw.stop();
+    expect(s.changedAnything, isFalse);
+    expect(sw.elapsedMilliseconds, lessThan(1000));
+  });
+
+  test('kinds are classified', () async {
+    await setUpTree({'a.md': '# hi there'});
+    await indexer.scan();
+    expect(db.get('$root/a.md')!.kind, FileKind.markdown);
+    expect(db.search('there'), hasLength(1));
+  });
+}

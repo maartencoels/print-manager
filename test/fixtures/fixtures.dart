@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
@@ -133,4 +134,22 @@ Uint8List threeMf({
     add('Metadata/model_settings.config', utf8.encode(modelSettings));
   }
   return Uint8List.fromList(ZipEncoder().encode(archive));
+}
+
+/// Creates a temp directory holding [files] (relative path -> `Uint8List` or
+/// `String` content). Intermediate folders are created; a key ending in `/`
+/// creates an empty folder. The caller deletes the directory.
+Future<Directory> makeTree(Map<String, Object> files) async {
+  final dir = await Directory.systemTemp.createTemp('pb_tree');
+  for (final e in files.entries) {
+    if (e.key.endsWith('/')) {
+      await Directory('${dir.path}/${e.key}').create(recursive: true);
+      continue;
+    }
+    final f = File('${dir.path}/${e.key}');
+    await f.parent.create(recursive: true);
+    final v = e.value;
+    await f.writeAsBytes(v is String ? utf8.encode(v) : v as Uint8List);
+  }
+  return dir;
 }

@@ -1,0 +1,574 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:isolate';
+import 'dart:typed_data';
+
+import 'package:crypto/crypto.dart';
+import 'package:path/path.dart' as p;
+
+import '../core/file_kind.dart';
+import '../formats/stl.dart';
+import '../formats/three_mf.dart';
+import '../library/project_detection.dart';
+import '../thumbnails/renderer.dart';
+import 'index_db.dart';
+import 'records.dart';
+
+typedef PdfTextExtractor = Future<String> Function(String path);
+
+/// What the indexer did for a file; reported through [Indexer]'s `onExtract`.
+enum ExtractEvent {
+  /// The file's contents were read and parsed (text, metadata and/or a
+  /// thumbnail render) in a worker isolate.
+  parsed,
+
+  /// A thumbnail with the same cache key already existed, so no render ran.
+  thumbnailCacheHit,
+}
+
+/// Counts for one scan or refresh. A file that failed to extract is counted
+/// in [failed] and also in [added] or [updated]: it is still indexed, just
+/// without thumbnail or text.
+class ScanStats {
+  const ScanStats({
+    this.added = 0,
+    this.updated = 0,
+    this.removed = 0,
+    this.failed = 0,
+  });
+
+  final int added, updated, removed, failed;
+
+  bool get changedAnything => added + updated + removed > 0;
+
+  @override
+  String toString() =>
+      'ScanStats(added: $added, updated: $updated, removed: $removed, failed: $failed)';
+}
+
+const _textCapBytes = 200 * 1024;
+const _workers = 4;
+
+class _Found {
+  _Found(this.path, this.parent, this.isDir, this.size, this.mtimeMs);
+  final String path, parent;
+  final bool isDir;
+  final int size, mtimeMs;
+  String get name => p.basename(path);
+}
+
+class _Extracted {
+  _Extracted({this.text = '', this.thumbPath, this.failed = false});
+  final String text;
+  final String? thumbPath;
+  final bool failed;
+}
+
+/// Keeps the [IndexDb] in sync with the collection under [root]. Never writes
+/// below [root]; thumbnails go to [thumbsDir]. There is no file watcher: the
+/// app calls [scan] at startup and on Refresh, and [refreshFolder] when a
+/// folder is opened.
+class Indexer {
+  Indexer({
+    required String root,
+    required this.db,
+    required this.thumbsDir,
+    required this.pdfText,
+    Map<String, bool> overrides = const {},
+    this.onExtract,
+  }) : root = root.length > 1 && root.endsWith('/')
+           ? root.substring(0, root.length - 1)
+           : root,
+       // ignore: prefer_initializing_formals
+       _overrides = overrides;
+
+  /// The root path exactly as given (minus a trailing slash); all entry paths
+  /// are built from it, symlinks are not resolved.
+  final String root;
+  final IndexDb db;
+  final String thumbsDir;
+  final PdfTextExtractor pdfText;
+
+  /// Test/diagnostic hook called once per extraction step per file.
+  final void Function(String path, ExtractEvent event)? onExtract;
+
+  Map<String, bool> _overrides;
+  Map<String, FolderRole>? _lastRoles;
+  final _changes = StreamController<void>.broadcast();
+  Future<void> _tail = Future.value();
+  final Map<String, Future<ScanStats>> _queued = {};
+
+  /// Fires after every scan/refresh/override change that changed the index.
+  Stream<void> get changes => _changes.stream;
+
+  /// Replaces the project overrides and recomputes roles (queued behind any
+  /// running scan).
+  void setOverrides(Map<String, bool> o) {
+    _overrides = o;
+    _enqueue('roles', () async {
+      if (_finish(false)) _changes.add(null);
+      return const ScanStats();
+    }).ignore();
+  }
+
+  /// Syncs the whole tree. Concurrent calls are serialized: while one runs,
+  /// further calls share a single queued follow-up.
+  Future<ScanStats> scan() => _enqueue('scan', () => _sync(null));
+
+  /// Syncs only [folder]'s direct children. New subfolders are scanned
+  /// completely, removed ones deleted with their tree, existing subfolders
+  /// are not descended into.
+  Future<ScanStats> refreshFolder(String folder) =>
+      _enqueue('refresh:$folder', () => _sync(folder));
+
+  Future<ScanStats> _enqueue(String key, Future<ScanStats> Function() job) {
+    final existing = _queued[key];
+    if (existing != null) return existing;
+    final f = _tail.then((_) {
+      _queued.remove(key);
+      return job();
+    });
+    _queued[key] = f;
+    _tail = f.then((_) {}, onError: (_) {});
+    return f;
+  }
+
+  // ---------------------------------------------------------------- walking
+
+  /// Lists [dir] (non-recursive) skipping hidden names and links. Returns
+  /// null when the directory cannot be read.
+  List<_Found>? _listDir(String dir) {
+    try {
+      final out = <_Found>[];
+      for (final e in Directory(dir).listSync(followLinks: false)) {
+        final name = p.basename(e.path);
+        if (isHiddenName(name)) continue;
+        final type = FileSystemEntity.typeSync(e.path, followLinks: false);
+        if (type != FileSystemEntityType.file &&
+            type != FileSystemEntityType.directory) {
+          continue;
+        }
+        final st = e.statSync();
+        final isDir = type == FileSystemEntityType.directory;
+        out.add(
+          _Found(
+            '$dir/$name',
+            dir,
+            isDir,
+            isDir ? 0 : st.size,
+            st.modified.millisecondsSinceEpoch,
+          ),
+        );
+      }
+      return out;
+    } on FileSystemException {
+      return null;
+    }
+  }
+
+  /// Walks [dir] recursively. Directories that cannot be read are added to
+  /// [unreadable].
+  void _walk(String dir, List<_Found> out, Set<String> unreadable) {
+    final items = _listDir(dir);
+    if (items == null) {
+      unreadable.add(dir);
+      return;
+    }
+    for (final f in items) {
+      out.add(f);
+      if (f.isDir) _walk(f.path, out, unreadable);
+    }
+  }
+
+  // ------------------------------------------------------------------- sync
+
+  Future<ScanStats> _sync(String? folder) async {
+    final found = <_Found>[];
+    final unreadable = <String>{};
+    final Map<String, (int, int)> known;
+    final isRefresh = folder != null;
+
+    if (!isRefresh) {
+      if (!Directory(root).existsSync()) {
+        throw FileSystemException('Root folder not found', root);
+      }
+      _walk(root, found, unreadable);
+      known = db.fingerprints();
+    } else {
+      if (folder != root && !Directory(folder).existsSync()) {
+        // The folder itself is gone.
+        return _removeOnly(folder);
+      }
+      final direct = _listDir(folder);
+      if (direct == null) return const ScanStats(failed: 1);
+      known = {
+        for (final c in db.children(folder)) c.path: (c.size, c.mtimeMs),
+      };
+      if (folder != root && db.get(folder) == null) {
+        // Unknown folder: index it like a new subfolder.
+        final st = Directory(folder).statSync();
+        found.add(
+          _Found(
+            folder,
+            p.dirname(folder),
+            true,
+            0,
+            st.modified.millisecondsSinceEpoch,
+          ),
+        );
+        _walk(folder, found, unreadable);
+      } else {
+        for (final f in direct) {
+          found.add(f);
+          if (f.isDir && !known.containsKey(f.path)) {
+            _walk(f.path, found, unreadable);
+          }
+        }
+      }
+    }
+
+    // What to remove.
+    final foundPaths = {for (final f in found) f.path};
+    final gone = <String>{
+      for (final path in known.keys)
+        if (!foundPaths.contains(path) &&
+            !unreadable.any((u) => path.startsWith('$u/')))
+          path,
+    };
+    final removeTops = [
+      for (final path in gone)
+        if (!gone.contains(p.dirname(path))) path,
+    ];
+    var removed = 0;
+    for (final top in removeTops) {
+      removed += 1 + db.descendants(top).length;
+    }
+
+    // What to (re)extract.
+    var added = 0, updated = 0;
+    final newDirs = <_Found>[];
+    final changedFiles = <(_Found, bool)>[];
+    for (final f in found) {
+      final fp = known[f.path];
+      if (f.isDir) {
+        if (fp == null) newDirs.add(f);
+      } else if (fp == null) {
+        changedFiles.add((f, true));
+      } else if (fp.$1 != f.size || fp.$2 != f.mtimeMs) {
+        changedFiles.add((f, false));
+      }
+    }
+
+    // Extraction happens outside the DB transaction (it awaits).
+    final results = await _extractAll([for (final c in changedFiles) c.$1]);
+    var failed = 0;
+    for (final r in results) {
+      if (r.failed) failed++;
+    }
+    for (final c in changedFiles) {
+      c.$2 ? added++ : updated++;
+    }
+    added += newDirs.length;
+
+    var foldersChanged = false;
+    db.transaction(() {
+      for (final top in removeTops) {
+        db.deleteTree(top);
+      }
+      for (final d in newDirs) {
+        db.upsert(_record(d, FileKind.folder));
+      }
+      for (var i = 0; i < changedFiles.length; i++) {
+        final f = changedFiles[i].$1;
+        final r = results[i];
+        db.upsert(
+          _record(f, kindForPath(f.path), text: r.text, thumb: r.thumbPath),
+        );
+      }
+      foldersChanged = _finish(added > 0 || removed > 0 || _lastRoles == null);
+    });
+
+    final stats = ScanStats(
+      added: added,
+      updated: updated,
+      removed: removed,
+      failed: failed,
+    );
+    if (stats.changedAnything || foldersChanged) _changes.add(null);
+    return stats;
+  }
+
+  ScanStats _removeOnly(String folder) {
+    var removed = 0;
+    if (db.get(folder) != null) {
+      removed = 1 + db.descendants(folder).length;
+      db.transaction(() {
+        db.deleteTree(folder);
+        _finish(true);
+      });
+      _changes.add(null);
+    }
+    return ScanStats(removed: removed);
+  }
+
+  EntryRecord _record(
+    _Found f,
+    FileKind kind, {
+    String text = '',
+    String? thumb,
+  }) => EntryRecord(
+    path: f.path,
+    parent: f.parent,
+    name: f.name,
+    kind: kind,
+    size: f.size,
+    mtimeMs: f.mtimeMs,
+    text: text,
+    thumbPath: thumb,
+  );
+
+  // ------------------------------------------------- roles + folder thumbs
+
+  /// Rebuilds the folder tree from the DB, recomputes roles (when
+  /// [rolesDirty] or they differ) and folder thumbnails. Returns whether
+  /// roles or any folder thumbnail changed.
+  bool _finish(bool rolesDirty) {
+    final all = db.descendants(root);
+    final byParent = <String, List<FolderNode>>{};
+    final folderPaths = <String>[];
+    final modelCount = <String, int>{};
+    for (final e in all) {
+      if (e.kind == FileKind.folder) {
+        folderPaths.add(e.path);
+      } else if (isModelKind(e.kind)) {
+        modelCount[e.parent] = (modelCount[e.parent] ?? 0) + 1;
+      }
+    }
+    // Build nodes bottom-up so children lists are final before use.
+    folderPaths.sort((a, b) => b.length.compareTo(a.length));
+    final nodes = <String, FolderNode>{};
+    for (final path in [...folderPaths, root]) {
+      nodes[path] = FolderNode(
+        path,
+        children: byParent[path] ?? [],
+        directModelCount: modelCount[path] ?? 0,
+      );
+      byParent.putIfAbsent(p.dirname(path), () => []).add(nodes[path]!);
+    }
+    final roles = detectRoles(nodes[root]!, overrides: _overrides);
+
+    var changed = false;
+    final previous = _lastRoles;
+    if (rolesDirty || previous == null || !_sameRoles(previous, roles)) {
+      if (previous == null || !_sameRoles(previous, roles)) changed = true;
+      db.setRoles(roles);
+      _lastRoles = roles;
+    }
+
+    // Folder thumbnails. Subtrees are contiguous in path order.
+    final entries = [...all]..sort((a, b) => a.path.compareTo(b.path));
+    for (final f in all) {
+      if (f.kind != FileKind.folder) continue;
+      final role = roles[f.path];
+      final want = (role == FolderRole.project || role == FolderRole.category)
+          ? _pickThumb(entries, f.path)
+          : null;
+      if (want != f.thumbPath) {
+        db.upsert(
+          EntryRecord(
+            path: f.path,
+            parent: f.parent,
+            name: f.name,
+            kind: f.kind,
+            size: f.size,
+            mtimeMs: f.mtimeMs,
+            thumbPath: want,
+          ),
+        );
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
+  static bool _sameRoles(Map<String, FolderRole> a, Map<String, FolderRole> b) {
+    if (a.length != b.length) return false;
+    for (final e in a.entries) {
+      if (b[e.key] != e.value) return false;
+    }
+    return true;
+  }
+
+  /// Thumbnail order: image named *preview_featured*, any other image, first
+  /// 3MF thumbnail, first STL render. [sorted] is ordered by path.
+  String? _pickThumb(List<EntryRecord> sorted, String folder) {
+    final prefix = '$folder/';
+    var lo = 0, hi = sorted.length;
+    while (lo < hi) {
+      final mid = (lo + hi) >> 1;
+      if (sorted[mid].path.compareTo(prefix) < 0) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    String? best;
+    var bestRank = 99;
+    for (var i = lo; i < sorted.length; i++) {
+      final e = sorted[i];
+      if (!e.path.startsWith(prefix)) break;
+      final thumb = e.thumbPath;
+      if (thumb == null) continue;
+      final rank = switch (e.kind) {
+        FileKind.image =>
+          e.name.toLowerCase().contains('preview_featured') ? 0 : 1,
+        FileKind.threeMf => 2,
+        FileKind.stl => 3,
+        _ => 99,
+      };
+      if (rank < bestRank) {
+        bestRank = rank;
+        best = thumb;
+        if (rank == 0) break;
+      }
+    }
+    return best;
+  }
+
+  // ------------------------------------------------------------- extraction
+
+  String _thumbFile(_Found f) {
+    final key = sha1
+        .convert(utf8.encode('${f.name}${f.size}${f.mtimeMs}'))
+        .toString();
+    return '$thumbsDir/$key.png';
+  }
+
+  Future<List<_Extracted>> _extractAll(List<_Found> files) async {
+    final results = List<_Extracted>.filled(files.length, _Extracted());
+    if (files.isEmpty) return results;
+    Directory(thumbsDir).createSync(recursive: true);
+    var next = 0;
+    Future<void> worker() async {
+      while (next < files.length) {
+        final i = next++;
+        results[i] = await _extractOne(files[i]);
+      }
+    }
+
+    await Future.wait([
+      for (var i = 0; i < _workers && i < files.length; i++) worker(),
+    ]);
+    return results;
+  }
+
+  Future<_Extracted> _extractOne(_Found f) async {
+    final kind = kindForPath(f.path);
+    try {
+      switch (kind) {
+        case FileKind.stl:
+        case FileKind.image:
+        case FileKind.threeMf:
+          final thumb = _thumbFile(f);
+          final hit = File(thumb).existsSync();
+          if (hit) onExtract?.call(f.path, ExtractEvent.thumbnailCacheHit);
+          if (kind != FileKind.threeMf && hit) {
+            return _Extracted(thumbPath: thumb);
+          }
+          onExtract?.call(f.path, ExtractEvent.parsed);
+          final path = f.path;
+          final render = !hit;
+          final r = await Isolate.run(
+            () => _extractFile(path, kind, render ? thumb : null),
+          );
+          return _Extracted(
+            text: r.text,
+            thumbPath: (hit || r.wroteThumb) ? thumb : null,
+          );
+        case FileKind.text:
+        case FileKind.markdown:
+          onExtract?.call(f.path, ExtractEvent.parsed);
+          final path = f.path;
+          final r = await Isolate.run(() => _extractFile(path, kind, null));
+          return _Extracted(text: r.text);
+        case FileKind.pdf:
+          onExtract?.call(f.path, ExtractEvent.parsed);
+          return _Extracted(text: _cap(await pdfText(f.path)));
+        case FileKind.folder:
+        case FileKind.other:
+          return _Extracted();
+      }
+    } catch (_) {
+      return _Extracted(failed: true);
+    }
+  }
+
+  static String _cap(String s) =>
+      s.length > _textCapBytes ? s.substring(0, _textCapBytes) : s;
+
+  void dispose() => _changes.close();
+}
+
+class _FileResult {
+  const _FileResult(this.text, this.wroteThumb);
+  final String text;
+  final bool wroteThumb;
+}
+
+/// Runs inside a worker isolate. Reads the file itself so large models never
+/// cross isolate boundaries; returns only small results. [thumbFile] is the
+/// target for a rendered thumbnail, or null when none should be written.
+_FileResult _extractFile(String path, FileKind kind, String? thumbFile) {
+  switch (kind) {
+    case FileKind.text:
+    case FileKind.markdown:
+      final raf = File(path).openSync();
+      try {
+        final bytes = raf.readSync(_textCapBytes);
+        return _FileResult(utf8.decode(bytes, allowMalformed: true), false);
+      } finally {
+        raf.closeSync();
+      }
+    case FileKind.stl:
+      if (thumbFile == null) return const _FileResult('', false);
+      final mesh = parseStl(File(path).readAsBytesSync());
+      _writeThumb(thumbFile, renderMeshThumbnail(mesh));
+      return const _FileResult('', true);
+    case FileKind.image:
+      if (thumbFile == null) return const _FileResult('', false);
+      _writeThumb(thumbFile, downscaleImage(File(path).readAsBytesSync()));
+      return const _FileResult('', true);
+    case FileKind.threeMf:
+      final bytes = File(path).readAsBytesSync();
+      final info = readThreeMf(bytes);
+      final text = [...info.metadata.values, ...info.objectNames].join(' ');
+      if (thumbFile == null) return _FileResult(text, false);
+      Uint8List? png;
+      final embedded = info.thumbnail;
+      if (embedded != null) {
+        try {
+          png = downscaleImage(embedded);
+        } on FormatException {
+          png = null; // fall back to rendering the mesh
+        }
+      }
+      if (png == null) {
+        final mesh = readThreeMfMesh(bytes);
+        if (mesh.triangleCount > 0) png = renderMeshThumbnail(mesh);
+      }
+      if (png == null) return _FileResult(text, false);
+      _writeThumb(thumbFile, png);
+      return _FileResult(text, true);
+    case FileKind.folder:
+    case FileKind.pdf:
+    case FileKind.other:
+      return const _FileResult('', false);
+  }
+}
+
+void _writeThumb(String file, Uint8List png) {
+  final tmp = '$file.${Isolate.current.hashCode}.tmp';
+  File(tmp).writeAsBytesSync(png);
+  File(tmp).renameSync(file);
+}
