@@ -1,5 +1,9 @@
 import 'package:file_selector/file_selector.dart';
+
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../app/app_state.dart';
@@ -10,12 +14,13 @@ import 'details_pane.dart';
 import 'entry_grid.dart';
 import 'previews/web_preview.dart';
 import 'folder_tree.dart';
+import 'search_results.dart';
 
 final _noServer = ValueNotifier<ServerStatus>(const ServerStarting());
 
 typedef DirectoryPicker = Future<String?> Function();
 
-class BrowserScreen extends StatelessWidget {
+class BrowserScreen extends StatefulWidget {
   const BrowserScreen({
     super.key,
     required this.state,
@@ -40,47 +45,127 @@ class BrowserScreen extends StatelessWidget {
   final WebPreviewBuilder previewBuilder;
 
   @override
+  State<BrowserScreen> createState() => _BrowserScreenState();
+}
+
+class _BrowserScreenState extends State<BrowserScreen> {
+  static const _debounce = Duration(milliseconds: 200);
+
+  final _controller = TextEditingController();
+  final _focus = FocusNode();
+  Timer? _timer;
+
+  AppState get state => widget.state;
+
+  @override
+  void initState() {
+    super.initState();
+    state.addListener(_syncField);
+  }
+
+  @override
+  void dispose() {
+    state.removeListener(_syncField);
+    _timer?.cancel();
+    _controller.dispose();
+    _focus.dispose();
+    super.dispose();
+  }
+
+  /// Keeps the field in step when the query is cleared from outside (opening
+  /// a folder from a result, switching root).
+  void _syncField() {
+    if (state.query.isEmpty &&
+        _controller.text.isNotEmpty &&
+        !(_timer?.isActive ?? false)) {
+      _controller.clear();
+    }
+  }
+
+  void _onChanged(String text) {
+    _timer?.cancel();
+    _timer = Timer(_debounce, () => state.setQuery(text));
+  }
+
+  void _clear() {
+    _timer?.cancel();
+    _controller.clear();
+    state.setQuery('');
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final pickDirectory = widget.pickDirectory;
+    final fileActions = widget.fileActions;
+    final copyToPasteboard = widget.copyToPasteboard;
+    final server = widget.server;
+    final onRetryServer = widget.onRetryServer;
+    final pickZipDestination = widget.pickZipDestination;
+    final previewBuilder = widget.previewBuilder;
     return ListenableBuilder(
       listenable: state,
       builder: (context, _) {
         if (state.root == null) return _ChooseRoot(state, pickDirectory);
-        return Scaffold(
-          body: Column(
-            children: [
-              _TopBar(state: state),
-              _ErrorBar(state: state),
-              SizedBox(
-                height: 3,
-                child: state.indexing ? const LinearProgressIndicator() : null,
-              ),
-              Expanded(
-                child: Row(
-                  children: [
-                    SizedBox(width: 240, child: FolderTree(state: state)),
-                    const VerticalDivider(width: 1),
-                    // Task 11 replaces the grid with search results while
-                    // state.query is non-empty.
-                    Expanded(child: EntryGrid(state: state)),
-                    const VerticalDivider(width: 1),
-                    SizedBox(
-                      key: const ValueKey('details-slot'),
-                      width: 320,
-                      child: DetailsPane(
-                        state: state,
-                        actions: fileActions ?? FileActions(),
-                        copyToPasteboard:
-                            copyToPasteboard ?? NativeBridge().copyToPasteboard,
-                        server: server ?? _noServer,
-                        onRetryServer: onRetryServer,
-                        pickDirectory: pickZipDestination,
-                        previewBuilder: previewBuilder,
-                      ),
+        return CallbackShortcuts(
+          bindings: {
+            const SingleActivator(LogicalKeyboardKey.keyF, meta: true):
+                _focus.requestFocus,
+            const SingleActivator(LogicalKeyboardKey.escape): () {
+              if (_controller.text.isNotEmpty || state.query.isNotEmpty) {
+                _clear();
+              }
+            },
+          },
+          child: Focus(
+            autofocus: true,
+            child: Scaffold(
+              body: Column(
+                children: [
+                  _TopBar(
+                    state: state,
+                    controller: _controller,
+                    focusNode: _focus,
+                    onChanged: _onChanged,
+                  ),
+                  _ErrorBar(state: state),
+                  SizedBox(
+                    height: 3,
+                    child: state.indexing
+                        ? const LinearProgressIndicator()
+                        : null,
+                  ),
+                  Expanded(
+                    child: Row(
+                      children: [
+                        SizedBox(width: 240, child: FolderTree(state: state)),
+                        const VerticalDivider(width: 1),
+                        Expanded(
+                          child: state.query.trim().isEmpty
+                              ? EntryGrid(state: state)
+                              : SearchResults(state: state),
+                        ),
+                        const VerticalDivider(width: 1),
+                        SizedBox(
+                          key: const ValueKey('details-slot'),
+                          width: 320,
+                          child: DetailsPane(
+                            state: state,
+                            actions: fileActions ?? FileActions(),
+                            copyToPasteboard:
+                                copyToPasteboard ??
+                                NativeBridge().copyToPasteboard,
+                            server: server ?? _noServer,
+                            onRetryServer: onRetryServer,
+                            pickDirectory: pickZipDestination,
+                            previewBuilder: previewBuilder,
+                          ),
+                        ),
+                      ],
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
-            ],
+            ),
           ),
         );
       },
@@ -117,8 +202,16 @@ class _ChooseRoot extends StatelessWidget {
 }
 
 class _TopBar extends StatelessWidget {
-  const _TopBar({required this.state});
+  const _TopBar({
+    required this.state,
+    required this.controller,
+    required this.focusNode,
+    required this.onChanged,
+  });
   final AppState state;
+  final TextEditingController controller;
+  final FocusNode focusNode;
+  final ValueChanged<String> onChanged;
 
   @override
   Widget build(BuildContext context) {
@@ -128,13 +221,15 @@ class _TopBar extends StatelessWidget {
         children: [
           Expanded(
             child: TextField(
+              controller: controller,
+              focusNode: focusNode,
               decoration: const InputDecoration(
                 hintText: 'Search',
                 prefixIcon: Icon(Icons.search),
                 isDense: true,
                 border: OutlineInputBorder(),
               ),
-              onChanged: state.setQuery,
+              onChanged: onChanged,
             ),
           ),
           IconButton(

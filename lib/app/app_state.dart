@@ -59,6 +59,8 @@ class AppState extends ChangeNotifier {
   bool _disposed = false;
 
   List<EntryRecord>? _gridCache;
+  List<SearchHit>? _searchCache;
+  String? _searchCacheQuery;
   final Map<String, int> _counts = {};
   final Map<String, List<EntryRecord>> _treeKids = {};
 
@@ -196,6 +198,7 @@ class AppState extends ChangeNotifier {
 
   void _invalidate({bool notify = true}) {
     _gridCache = null;
+    _searchCache = null;
     _counts.clear();
     _treeKids.clear();
     if (notify && !_disposed) notifyListeners();
@@ -206,6 +209,7 @@ class AppState extends ChangeNotifier {
   void openFolder(String path) {
     currentFolder = path;
     selectedPath = null;
+    query = '';
     _gridCache = null;
     notifyListeners();
     final i = _indexer;
@@ -279,8 +283,17 @@ class AppState extends ChangeNotifier {
       es.toList()
         ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
 
-  List<SearchHit> get searchResults =>
-      query.trim().isEmpty ? const [] : (_db?.search(query) ?? const []);
+  /// Hits for [query], computed once per query until the index changes.
+  List<SearchHit> get searchResults {
+    final q = query.trim();
+    final db = _db;
+    if (q.isEmpty || db == null) return const [];
+    if (_searchCacheQuery != q || _searchCache == null) {
+      _searchCache = db.search(q);
+      _searchCacheQuery = q;
+    }
+    return _searchCache!;
+  }
 
   FolderRole roleOf(String folder) => _db?.roleOf(folder) ?? FolderRole.plain;
 

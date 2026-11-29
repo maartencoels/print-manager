@@ -108,6 +108,40 @@ class _Toolbar extends StatelessWidget {
   }
 }
 
+/// Thumbnail image for [entry], or a type icon when it has none.
+class EntryThumbnail extends StatelessWidget {
+  const EntryThumbnail({
+    super.key,
+    required this.entry,
+    this.role = FolderRole.plain,
+    this.iconSize = 48,
+  });
+  final EntryRecord entry;
+  final FolderRole role;
+  final double iconSize;
+
+  @override
+  Widget build(BuildContext context) {
+    final isFolder = entry.kind == FileKind.folder;
+    final fallback = Center(
+      child: Icon(
+        isFolder && role != FolderRole.project
+            ? Icons.folder
+            : iconForKind(isFolder ? FileKind.stl : entry.kind),
+        size: iconSize,
+        color: Theme.of(context).colorScheme.onSurfaceVariant,
+      ),
+    );
+    final thumb = entry.thumbPath;
+    if (thumb == null) return fallback;
+    return Image.file(
+      File(thumb),
+      fit: BoxFit.cover,
+      errorBuilder: (_, _, _) => fallback,
+    );
+  }
+}
+
 class _Card extends StatelessWidget {
   const _Card({required this.state, required this.entry});
   final AppState state;
@@ -118,17 +152,6 @@ class _Card extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final isFolder = entry.kind == FileKind.folder;
     final selected = state.selectedPath == entry.path;
-    final role = isFolder ? state.roleOf(entry.path) : FolderRole.plain;
-    final fallback = Center(
-      child: Icon(
-        isFolder && role != FolderRole.project
-            ? Icons.folder
-            : iconForKind(isFolder ? FileKind.stl : entry.kind),
-        size: 48,
-        color: scheme.onSurfaceVariant,
-      ),
-    );
-    final thumb = entry.thumbPath;
     return GestureDetector(
       key: ValueKey('card:${entry.path}'),
       onTap: () => state.select(entry.path),
@@ -146,13 +169,10 @@ class _Card extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Expanded(
-              child: thumb == null
-                  ? fallback
-                  : Image.file(
-                      File(thumb),
-                      fit: BoxFit.cover,
-                      errorBuilder: (_, _, _) => fallback,
-                    ),
+              child: EntryThumbnail(
+                entry: entry,
+                role: isFolder ? state.roleOf(entry.path) : FolderRole.plain,
+              ),
             ),
             Padding(
               padding: const EdgeInsets.all(8),
