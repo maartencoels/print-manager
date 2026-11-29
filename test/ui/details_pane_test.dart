@@ -190,9 +190,11 @@ void main() {
   });
 
   testWidgets('root with no selection hides override controls', (t) async {
-    db.upsert(rec(root, FileKind.folder));
+    expect(db.get(root), isNull); // matches real indexer output
     await pumpPaneNoSelection(t);
     expect(find.byKey(const ValueKey('details-list')), findsOneWidget);
+    expect(find.text(root.split('/').last), findsOneWidget);
+    expect(find.text('Select a file or folder'), findsNothing);
     expect(find.byKey(const ValueKey('override-treat-project')), findsNothing);
     expect(find.byKey(const ValueKey('override-not-project')), findsNothing);
   });

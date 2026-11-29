@@ -62,7 +62,18 @@ class _DetailsPaneState extends State<DetailsPane> {
       listenable: Listenable.merge([state, widget.server]),
       builder: (context, _) {
         final path = state.detailsPath;
-        final entry = path == null ? null : state.db?.get(path);
+        var entry = path == null ? null : state.db?.get(path);
+        // The indexer never stores a record for the root itself.
+        if (entry == null && path != null && path == state.root) {
+          entry = EntryRecord(
+            path: path,
+            parent: p.dirname(path),
+            name: p.basename(path),
+            kind: FileKind.folder,
+            size: 0,
+            mtimeMs: 0,
+          );
+        }
         if (entry == null) {
           return const Center(child: Text('Select a file or folder'));
         }
