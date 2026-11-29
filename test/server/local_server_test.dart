@@ -1,0 +1,98 @@
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:print_browser/server/local_server.dart';
+
+void main() {
+  late Directory tmp;
+  late String root;
+  late LocalServer server;
+  late HttpClient client;
+  final bytes = Uint8List.fromList([1, 2, 3, 250, 251]);
+
+  Future<Uint8List> loadAsset(String p) async {
+    final f = File(p);
+    if (!f.existsSync()) throw StateError('no asset $p');
+    return f.readAsBytes();
+  }
+
+  Future<(int, String?, List<int>)> get(Uri uri) async {
+    final res = await (await client.getUrl(uri)).close();
+    final body = <int>[];
+    await for (final c in res) {
+      body.addAll(c);
+    }
+    return (res.statusCode, res.headers.contentType?.toString(), body);
+  }
+
+  setUp(() async {
+    tmp = await Directory.systemTemp.createTemp('pb_srv');
+    root = '${tmp.path}/root';
+    await Directory('$root/sub').create(recursive: true);
+    await File('$root/sub/Hot+End & 180°.stl').writeAsBytes(bytes);
+    await File('${tmp.path}/outside.stl').writeAsBytes(bytes);
+    await File('${tmp.path}/root2.stl').writeAsBytes(bytes);
+    await Link('$root/escape').create(tmp.path);
+    server = await LocalServer.start(root: root, loadAsset: loadAsset);
+    client = HttpClient();
+  });
+
+  tearDown(() async {
+    client.close(force: true);
+    await server.close();
+    await tmp.delete(recursive: true);
+  });
+
+  test('serves a file with special characters', () async {
+    final (code, type, body) =
+        await get(server.fileUri('$root/sub/Hot+End & 180°.stl'));
+    expect(code, 200);
+    expect(type, startsWith('model/stl'));
+    expect(body, bytes);
+  });
+
+  test('rejects outside, traversal, symlink escape and sibling prefix',
+      () async {
+    expect((await get(server.fileUri('${tmp.path}/outside.stl'))).$1, 403);
+    expect((await get(server.fileUri('$root/../outside.stl'))).$1, 403);
+    expect((await get(server.fileUri('$root/escape/outside.stl'))).$1, 403);
+    expect((await get(server.fileUri('${tmp.path}/root2.stl'))).$1, 403);
+  });
+
+  test('missing file inside root is 404', () async {
+    expect((await get(server.fileUri('$root/sub/none.stl'))).$1, 404);
+  });
+
+  test('wrong token is 404', () async {
+    final u = server.fileUri('$root/sub/Hot+End & 180°.stl');
+    final bad = u.replace(pathSegments: ['nottoken', 'file']);
+    expect((await get(bad)).$1, 404);
+  });
+
+  test('viewer asset served with js content type', () async {
+    final base = server.viewerUri('$root/sub/Hot+End & 180°.stl');
+    final js = base.replace(
+        pathSegments: [base.pathSegments.first, 'viewer', 'viewer.js'],
+        query: '');
+    final (code, type, body) = await get(js);
+    expect(code, 200);
+    expect(type, startsWith('text/javascript'));
+    expect(body, isNotEmpty);
+    final vendor = base.replace(pathSegments: [
+      base.pathSegments.first,
+      'viewer',
+      'vendor',
+      'three.module.js'
+    ], query: '');
+    expect((await get(vendor)).$1, 200);
+  });
+
+  test('viewerUri carries encoded file url', () {
+    final u = server.viewerUri('$root/sub/Hot+End & 180°.stl');
+    expect(u.path, endsWith('/viewer/index.html'));
+    final inner = Uri.parse(u.queryParameters['file']!);
+    expect(inner.path, endsWith('/file'));
+    expect(inner.queryParameters['path'], '$root/sub/Hot+End & 180°.stl');
+  });
+}

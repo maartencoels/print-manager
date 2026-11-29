@@ -1,0 +1,22 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #f0f0f0; }
+  canvas { display: block; }
+  #msg { position: absolute; inset: 0; display: flex; align-items: center;
+         justify-content: center; font: 14px -apple-system, sans-serif;
+         color: #555; padding: 16px; text-align: center; }
+  #msg:empty { display: none; }
+  #msg.error { color: #b00020; }
+</style>
+<script type="importmap">
+{ "imports": { "three": "./vendor/three.module.js", "three/addons/": "./vendor/" } }
+</script>
+</head>
+<body>
+<div id="msg">Loading…</div>
+<script type="module" src="./viewer.js"></script>
+</body>
+</html>

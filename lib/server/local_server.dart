@@ -1,0 +1,156 @@
+import 'dart:io';
+import 'dart:math';
+import 'dart:typed_data';
+
+import 'package:path/path.dart' as p;
+
+/// Loopback HTTP server for the preview WebView: serves the vendored viewer
+/// assets and, read-only, files inside [root]. Every URL starts with a random
+/// token so other local processes/pages cannot probe it.
+class LocalServer {
+  LocalServer._(this._server, this._token, this._root, this._loadAsset) {
+    _server.listen(_handle);
+  }
+
+  static Future<LocalServer> start({
+    required String root,
+    required Future<Uint8List> Function(String assetPath) loadAsset,
+  }) async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    final rnd = Random.secure();
+    final token = List.generate(
+        16, (_) => rnd.nextInt(256).toRadixString(16).padLeft(2, '0')).join();
+    return LocalServer._(server, token, _canonical(root), loadAsset);
+  }
+
+  final HttpServer _server;
+  final String _token;
+  final String _root;
+  final Future<Uint8List> Function(String) _loadAsset;
+
+  Uri fileUri(String filePath) => Uri(
+        scheme: 'http',
+        host: '127.0.0.1',
+        port: _server.port,
+        pathSegments: [_token, 'file'],
+        queryParameters: {'path': filePath},
+      );
+
+  Uri viewerUri(String filePath) => Uri(
+        scheme: 'http',
+        host: '127.0.0.1',
+        port: _server.port,
+        pathSegments: [_token, 'viewer', 'index.html'],
+        queryParameters: {'file': fileUri(filePath).toString()},
+      );
+
+  Future<void> close() => _server.close(force: true);
+
+  static String _canonical(String path) {
+    final abs = p.canonicalize(path);
+    try {
+      return File(abs).resolveSymbolicLinksSync();
+    } on FileSystemException {
+      return abs;
+    }
+  }
+
+  bool _insideRoot(String path) => path == _root || p.isWithin(_root, path);
+
+  Future<void> _handle(HttpRequest req) async {
+    try {
+      if (req.method != 'GET' && req.method != 'HEAD') {
+        return await _fail(req, HttpStatus.methodNotAllowed);
+      }
+      final segs = req.uri.pathSegments;
+      if (segs.length < 2 || segs[0] != _token) {
+        return await _fail(req, HttpStatus.notFound);
+      }
+      if (segs[1] == 'file' && segs.length == 2) {
+        return await _serveFile(req, req.uri.queryParameters['path']);
+      }
+      if (segs[1] == 'viewer' && segs.length > 2) {
+        return await _serveAsset(req, segs.sublist(2));
+      }
+      return await _fail(req, HttpStatus.notFound);
+    } catch (_) {
+      try {
+        await _fail(req, HttpStatus.internalServerError);
+      } catch (_) {}
+    }
+  }
+
+  Future<void> _serveAsset(HttpRequest req, List<String> rel) async {
+    if (rel.any((s) => s.isEmpty || s == '.' || s == '..')) {
+      return _fail(req, HttpStatus.notFound);
+    }
+    final Uint8List data;
+    try {
+      data = await _loadAsset('assets/viewer/${rel.join('/')}');
+    } catch (_) {
+      return _fail(req, HttpStatus.notFound);
+    }
+    req.response
+      ..headers.contentType = _contentType(rel.last)
+      ..contentLength = data.length;
+    if (req.method != 'HEAD') req.response.add(data);
+    await req.response.close();
+  }
+
+  Future<void> _serveFile(HttpRequest req, String? path) async {
+    if (path == null || path.isEmpty || !p.isAbsolute(path)) {
+      return _fail(req, HttpStatus.notFound);
+    }
+    final canonical = p.canonicalize(path);
+    if (FileSystemEntity.typeSync(canonical) != FileSystemEntityType.file) {
+      return _fail(req, HttpStatus.notFound);
+    }
+    final resolved = File(canonical).resolveSymbolicLinksSync();
+    if (!_insideRoot(resolved)) return _fail(req, HttpStatus.forbidden);
+    final file = File(resolved);
+    req.response
+      ..headers.contentType = _contentType(resolved)
+      ..contentLength = await file.length();
+    if (req.method == 'HEAD') return await req.response.close();
+    await req.response.addStream(file.openRead());
+    await req.response.close();
+  }
+
+  Future<void> _fail(HttpRequest req, int status) async {
+    req.response.statusCode = status;
+    await req.response.close();
+  }
+
+  static ContentType _contentType(String name) {
+    switch (p.extension(name).toLowerCase()) {
+      case '.html':
+        return ContentType('text', 'html', charset: 'utf-8');
+      case '.js':
+        return ContentType('text', 'javascript', charset: 'utf-8');
+      case '.css':
+        return ContentType('text', 'css', charset: 'utf-8');
+      case '.json':
+        return ContentType('application', 'json', charset: 'utf-8');
+      case '.txt':
+      case '.md':
+        return ContentType('text', 'plain', charset: 'utf-8');
+      case '.stl':
+        return ContentType('model', 'stl');
+      case '.3mf':
+        return ContentType('model', '3mf');
+      case '.pdf':
+        return ContentType('application', 'pdf');
+      case '.png':
+        return ContentType('image', 'png');
+      case '.jpg':
+      case '.jpeg':
+        return ContentType('image', 'jpeg');
+      case '.webp':
+        return ContentType('image', 'webp');
+      case '.gif':
+        return ContentType('image', 'gif');
+      default:
+        return ContentType('application', 'octet-stream');
+    }
+  }
+}
