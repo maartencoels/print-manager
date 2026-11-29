@@ -125,6 +125,45 @@ void main() {
     expect(state.settings.detailsWidth, 270);
   });
 
+  testWidgets('toolbar in grid view opens the current folder', (t) async {
+    final actions = FakeActions();
+    t.view.physicalSize = const Size(1600, 1000);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    await t.pumpWidget(
+      MaterialApp(
+        home: BrowserScreen(state: state, fileActions: actions),
+      ),
+    );
+    await t.pump();
+    expect(find.byKey(const ValueKey('action-open')), findsOneWidget);
+    await t.tap(find.byKey(const ValueKey('action-open')));
+    await t.pump();
+    expect(actions.calls, ['open:/r']);
+  });
+
+  testWidgets('toolbar in search view acts on the selected result', (t) async {
+    final actions = FakeActions();
+    t.view.physicalSize = const Size(1600, 1000);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    await t.pumpWidget(
+      MaterialApp(
+        home: BrowserScreen(state: state, fileActions: actions),
+      ),
+    );
+    await t.pump();
+    await t.enterText(find.byType(TextField), 'deep');
+    await t.pump(const Duration(milliseconds: 200));
+    await t.pump();
+    await t.tap(find.byKey(const ValueKey('result:/r/Other/deep.stl')));
+    await t.pump();
+    expect(find.byKey(const ValueKey('action-open')), findsOneWidget);
+    await t.tap(find.byKey(const ValueKey('action-open')));
+    await t.pump();
+    expect(actions.calls, ['open:/r/Other/deep.stl']);
+  });
+
   testWidgets('chooseRoot persists and scans', (t) async {
     expect(indexer.calls, ['scan']);
     expect(state.currentFolder, '/r');

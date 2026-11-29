@@ -186,10 +186,13 @@ class LocalServer {
     if (resolved == null) return;
     final Uint8List stl;
     try {
-      stl = await Isolate.run(
-        () =>
-            encodeBinaryStl(readThreeMfMesh(File(resolved).readAsBytesSync())),
-      );
+      stl = await Isolate.run(() {
+        final mesh = readThreeMfMesh(File(resolved).readAsBytesSync());
+        if (mesh.triangleCount == 0) {
+          throw const FormatException('3MF contains no triangles');
+        }
+        return encodeBinaryStl(mesh);
+      });
     } on FormatException {
       return await _fail(req, HttpStatus.unprocessableEntity);
     }

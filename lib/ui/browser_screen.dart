@@ -58,7 +58,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
   static const _minTree = 160.0;
   static const _minDetails = 260.0;
   static const _minMiddle = 300.0;
-  static const _dividers = 12.0;
+  static const _dividers = PaneDivider.width * 2;
 
   // In-flight drag widths; null when not dragging (settings are used).
   double? _dragTree;

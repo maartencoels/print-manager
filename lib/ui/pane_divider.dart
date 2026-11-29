@@ -5,6 +5,9 @@ import 'package:material_ui/material_ui.dart';
 class PaneDivider extends StatelessWidget {
   const PaneDivider({super.key, required this.onDrag, this.onDragEnd});
 
+  /// Total horizontal space the divider occupies.
+  static const double width = 6.0;
+
   /// Horizontal drag delta in logical pixels.
   final ValueChanged<double> onDrag;
   final VoidCallback? onDragEnd;
@@ -20,7 +23,7 @@ class PaneDivider extends StatelessWidget {
         onHorizontalDragEnd: (_) => onDragEnd?.call(),
         onHorizontalDragCancel: () => onDragEnd?.call(),
         child: SizedBox(
-          width: 6,
+          width: width,
           child: Center(
             child: VerticalDivider(
               width: 1,

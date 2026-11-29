@@ -1,5 +1,8 @@
 import 'dart:io';
+import 'dart:convert';
 import 'dart:typed_data';
+
+import 'package:archive/archive.dart';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:print_browser/formats/stl.dart';
@@ -36,6 +39,12 @@ void main() {
     await File('$root/sub/Hot+End & 180°.stl').writeAsBytes(bytes);
     await File('$root/sub/Bambu part.3mf').writeAsBytes(componentThreeMf());
     await File('$root/sub/broken.3mf').writeAsBytes([1, 2, 3]);
+    final garbage = utf8.encode('<<not xml');
+    final emptyZip = Archive()
+      ..addFile(ArchiveFile('3D/3dmodel.model', garbage.length, garbage));
+    await File(
+      '$root/sub/empty.3mf',
+    ).writeAsBytes(ZipEncoder().encode(emptyZip));
     await File('${tmp.path}/outside.stl').writeAsBytes(bytes);
     await File('${tmp.path}/root2.stl').writeAsBytes(bytes);
     await Link('$root/escape').create(tmp.path);
@@ -157,6 +166,10 @@ void main() {
       expect((await get(server.meshUri('$root/sub/none.3mf'))).$1, 404);
     },
   );
+
+  test('mesh route: a 3MF that parses to zero triangles is 422', () async {
+    expect((await get(server.meshUri('$root/sub/empty.3mf'))).$1, 422);
+  });
 
   test('viewerUri uses the mesh route for .3mf only', () {
     expect(

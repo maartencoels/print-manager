@@ -129,8 +129,9 @@ experimental; would turn the project into 3D-engine work.
    representative thumbnail and file count), search bar on top, details pane for
    the selection with preview and actions.
 6. **3D viewer.** Embedded web view loading a bundled local HTML page with
-   three.js (STLLoader / 3MFLoader). The Dart side passes the file to the page;
-   orbit controls; neutral lighting.
+   three.js. STL loads directly (STLLoader); 3MF reaches the viewer as STL
+   converted in Dart via the local server's `mesh` route. The Dart side passes
+   the file URL to the page; orbit controls; neutral lighting.
 7. **Actions.** Open in default app (`open`), reveal in Finder (`open -R`).
 
 ### The real collection (surveyed 2026-11-29)
