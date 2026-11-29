@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
 
 import '../app/app_state.dart';
 import '../index/records.dart';
@@ -16,6 +17,28 @@ class FolderTree extends StatefulWidget {
 
 class _FolderTreeState extends State<FolderTree> {
   final Set<String> _expanded = {};
+  final _scroll = ScrollController();
+  String? _lastFolder;
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  /// The tree row standing for [folder]: the folder itself, or the nearest
+  /// ancestor that is shown when [folder] sits inside a project or is a part.
+  String _shownFolder(String root, String folder) {
+    var shown = root;
+    for (final seg in p.split(p.relative(folder, from: root))) {
+      final next = p.join(shown, seg);
+      final role = widget.state.roleOf(next);
+      if (role == FolderRole.part) return shown;
+      shown = next;
+      if (role == FolderRole.project) return shown;
+    }
+    return shown;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -24,6 +47,22 @@ class _FolderTreeState extends State<FolderTree> {
       builder: (context, _) {
         final root = widget.state.root;
         if (root == null) return const SizedBox.shrink();
+        final current = widget.state.currentFolder;
+        String? shown;
+        if (current != null && p.isWithin(root, current)) {
+          shown = _shownFolder(root, current);
+        }
+        final navigated = current != _lastFolder;
+        _lastFolder = current;
+        if (navigated && shown != null) {
+          for (
+            var a = p.dirname(shown);
+            a != root && p.isWithin(root, a);
+            a = p.dirname(a)
+          ) {
+            _expanded.add(a);
+          }
+        }
         final rows = <({EntryRecord entry, int depth, bool kids})>[];
         void walk(String folder, int depth) {
           for (final f in widget.state.treeChildren(folder)) {
@@ -36,7 +75,12 @@ class _FolderTreeState extends State<FolderTree> {
         }
 
         walk(root, 0);
+        if (navigated && shown != null) {
+          final index = rows.indexWhere((r) => r.entry.path == shown);
+          if (index >= 0) _scrollTo(index);
+        }
         return ListView.builder(
+          controller: _scroll,
           itemCount: rows.length,
           itemExtent: 30,
           itemBuilder: (context, i) {
@@ -50,7 +94,7 @@ class _FolderTreeState extends State<FolderTree> {
               role: widget.state.roleOf(f.path),
               expandable: r.kids,
               expanded: open,
-              selected: widget.state.currentFolder == f.path,
+              selected: f.path == shown,
               onToggle: () => setState(() {
                 open ? _expanded.remove(f.path) : _expanded.add(f.path);
               }),
@@ -60,6 +104,28 @@ class _FolderTreeState extends State<FolderTree> {
         );
       },
     );
+  }
+}
+
+extension on _FolderTreeState {
+  void _scrollTo(int index) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scroll.hasClients) return;
+      final pos = _scroll.position;
+      final top = index * 30.0;
+      if (top >= pos.pixels && top + 30 <= pos.pixels + pos.viewportDimension) {
+        return;
+      }
+      final target = (top - pos.viewportDimension / 2 + 15).clamp(
+        pos.minScrollExtent,
+        pos.maxScrollExtent,
+      );
+      _scroll.animateTo(
+        target,
+        duration: const Duration(milliseconds: 200),
+        curve: Curves.easeOut,
+      );
+    });
   }
 }
 

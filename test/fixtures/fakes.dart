@@ -1,4 +1,6 @@
+import 'package:print_browser/core/file_kind.dart';
 import 'package:print_browser/index/indexer.dart';
+import 'package:print_browser/index/records.dart';
 import 'package:print_browser/platform/file_actions.dart';
 
 class FakeActions implements FileActions {
@@ -17,15 +19,46 @@ class FakeActions implements FileActions {
 }
 
 class FakeIndexer implements Indexer {
+  Object? scanError;
+  final calls = <String>[];
   final overrides = <Map<String, bool>>[];
+  final _c = Stream<void>.empty();
   @override
-  Stream<void> get changes => const Stream.empty();
+  Future<ScanStats> scan() async {
+    calls.add('scan');
+    if (scanError != null) throw scanError!;
+    return const ScanStats();
+  }
+
   @override
-  void setOverrides(Map<String, bool> o) => overrides.add(o);
+  Future<ScanStats> refreshFolder(String folder) async {
+    calls.add('refresh:$folder');
+    return const ScanStats();
+  }
+
   @override
-  Future<ScanStats> scan() async => const ScanStats();
+  Stream<void> get changes => _c;
+  @override
+  void setOverrides(Map<String, bool> o) {
+    overrides.add(o);
+    calls.add('overrides:$o');
+  }
+
   @override
   void dispose() {}
   @override
   dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
+}
+
+EntryRecord rec(String path, FileKind kind, {String? thumb}) {
+  final i = path.lastIndexOf('/');
+  return EntryRecord(
+    path: path,
+    parent: path.substring(0, i),
+    name: path.substring(i + 1),
+    kind: kind,
+    size: 1,
+    mtimeMs: 1,
+    thumbPath: thumb,
+  );
 }
