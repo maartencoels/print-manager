@@ -1,0 +1,180 @@
+import 'dart:io';
+
+import 'package:material_ui/material_ui.dart';
+
+import '../app/app_state.dart';
+import '../core/file_kind.dart';
+import '../index/records.dart';
+import '../library/project_detection.dart';
+
+IconData iconForKind(FileKind k) => switch (k) {
+  FileKind.folder => Icons.folder,
+  FileKind.stl || FileKind.threeMf => Icons.view_in_ar,
+  FileKind.image => Icons.image,
+  FileKind.pdf => Icons.picture_as_pdf,
+  FileKind.text || FileKind.markdown => Icons.description,
+  FileKind.other => Icons.insert_drive_file,
+};
+
+String fileCountLabel(int n) => n == 1 ? '1 file' : '$n files';
+
+/// Toolbar (include-subfolders checkbox, filter chips) and the lazily built
+/// grid of cards for [AppState.gridEntries].
+class EntryGrid extends StatelessWidget {
+  const EntryGrid({super.key, required this.state});
+  final AppState state;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: state,
+      builder: (context, _) {
+        final entries = state.gridEntries;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _Toolbar(state: state),
+            Expanded(
+              child: entries.isEmpty
+                  ? const Center(child: Text('Nothing here'))
+                  : GridView.builder(
+                      padding: const EdgeInsets.all(12),
+                      gridDelegate:
+                          const SliverGridDelegateWithMaxCrossAxisExtent(
+                            maxCrossAxisExtent: 180,
+                            mainAxisExtent: 200,
+                            crossAxisSpacing: 12,
+                            mainAxisSpacing: 12,
+                          ),
+                      itemCount: entries.length,
+                      itemBuilder: (context, i) =>
+                          _Card(state: state, entry: entries[i]),
+                    ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _Toolbar extends StatelessWidget {
+  const _Toolbar({required this.state});
+  final AppState state;
+
+  static const _labels = {
+    GridFilter.models: 'Models',
+    GridFilter.images: 'Images',
+    GridFilter.documents: 'Documents',
+    GridFilter.all: 'All',
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+      child: Wrap(
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 8,
+        children: [
+          if (state.currentFolder != state.root && state.currentFolder != null)
+            IconButton(
+              tooltip: 'Up',
+              icon: const Icon(Icons.arrow_upward),
+              onPressed: () {
+                final cur = state.currentFolder!;
+                state.openFolder(cur.substring(0, cur.lastIndexOf('/')));
+              },
+            ),
+          Text(
+            state.currentFolderName ?? '',
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+          Checkbox(
+            value: state.includeSubfolders,
+            onChanged: (v) => state.setIncludeSubfolders(v ?? false),
+          ),
+          const Text('Include subfolders'),
+          if (state.includeSubfolders)
+            for (final f in GridFilter.values)
+              ChoiceChip(
+                label: Text(_labels[f]!),
+                selected: state.filter == f,
+                onSelected: (_) => state.setFilter(f),
+              ),
+        ],
+      ),
+    );
+  }
+}
+
+class _Card extends StatelessWidget {
+  const _Card({required this.state, required this.entry});
+  final AppState state;
+  final EntryRecord entry;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final isFolder = entry.kind == FileKind.folder;
+    final selected = state.selectedPath == entry.path;
+    final role = isFolder ? state.roleOf(entry.path) : FolderRole.plain;
+    final fallback = Center(
+      child: Icon(
+        isFolder && role != FolderRole.project
+            ? Icons.folder
+            : iconForKind(isFolder ? FileKind.stl : entry.kind),
+        size: 48,
+        color: scheme.onSurfaceVariant,
+      ),
+    );
+    final thumb = entry.thumbPath;
+    return GestureDetector(
+      key: ValueKey('card:${entry.path}'),
+      onTap: () => state.select(entry.path),
+      onDoubleTap: isFolder ? () => state.openFolder(entry.path) : null,
+      child: Card(
+        clipBehavior: Clip.antiAlias,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(8),
+          side: BorderSide(
+            color: selected ? scheme.primary : scheme.outlineVariant,
+            width: selected ? 2 : 1,
+          ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(
+              child: thumb == null
+                  ? fallback
+                  : Image.file(
+                      File(thumb),
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, _, _) => fallback,
+                    ),
+            ),
+            Padding(
+              padding: const EdgeInsets.all(8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    entry.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  if (isFolder)
+                    Text(
+                      fileCountLabel(state.fileCount(entry.path)),
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

@@ -1,0 +1,112 @@
+import 'package:file_selector/file_selector.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../app/app_state.dart';
+import 'entry_grid.dart';
+import 'folder_tree.dart';
+
+typedef DirectoryPicker = Future<String?> Function();
+
+class BrowserScreen extends StatelessWidget {
+  const BrowserScreen({
+    super.key,
+    required this.state,
+    this.pickDirectory = getDirectoryPath,
+  });
+
+  final AppState state;
+  final DirectoryPicker pickDirectory;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: state,
+      builder: (context, _) {
+        if (state.root == null) return _ChooseRoot(state, pickDirectory);
+        return Scaffold(
+          body: Column(
+            children: [
+              _TopBar(state: state),
+              SizedBox(
+                height: 3,
+                child: state.indexing ? const LinearProgressIndicator() : null,
+              ),
+              Expanded(
+                child: Row(
+                  children: [
+                    SizedBox(width: 240, child: FolderTree(state: state)),
+                    const VerticalDivider(width: 1),
+                    // Task 11 replaces the grid with search results while
+                    // state.query is non-empty.
+                    Expanded(child: EntryGrid(state: state)),
+                    const VerticalDivider(width: 1),
+                    // Task 10: details pane.
+                    const SizedBox(
+                      key: ValueKey('details-slot'),
+                      width: 320,
+                      child: Center(child: Text('Details')),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _ChooseRoot extends StatelessWidget {
+  const _ChooseRoot(this.state, this.pick);
+  final AppState state;
+  final DirectoryPicker pick;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: Center(
+        child: FilledButton.icon(
+          icon: const Icon(Icons.folder_open),
+          label: const Text('Choose your 3D printing folder'),
+          onPressed: () async {
+            final dir = await pick();
+            if (dir != null) await state.chooseRoot(dir);
+          },
+        ),
+      ),
+    );
+  }
+}
+
+class _TopBar extends StatelessWidget {
+  const _TopBar({required this.state});
+  final AppState state;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.all(8),
+      child: Row(
+        children: [
+          Expanded(
+            child: TextField(
+              decoration: const InputDecoration(
+                hintText: 'Search',
+                prefixIcon: Icon(Icons.search),
+                isDense: true,
+                border: OutlineInputBorder(),
+              ),
+              onChanged: state.setQuery,
+            ),
+          ),
+          IconButton(
+            tooltip: 'Refresh everything',
+            icon: const Icon(Icons.refresh),
+            onPressed: state.refreshAll,
+          ),
+        ],
+      ),
+    );
+  }
+}
