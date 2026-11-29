@@ -119,8 +119,19 @@ class Indexer {
   /// Syncs only [folder]'s direct children. New subfolders are scanned
   /// completely, removed ones deleted with their tree, existing subfolders
   /// are not descended into.
-  Future<ScanStats> refreshFolder(String folder) =>
-      _enqueue('refresh:$folder', () => _sync(folder));
+  ///
+  /// [folder] must be [root] or inside it (a trailing slash is ignored);
+  /// otherwise an [ArgumentError] is thrown.
+  Future<ScanStats> refreshFolder(String folder) {
+    while (folder.length > 1 && folder.endsWith('/')) {
+      folder = folder.substring(0, folder.length - 1);
+    }
+    if (folder != root && !folder.startsWith('$root/')) {
+      throw ArgumentError.value(folder, 'folder', 'is outside the root');
+    }
+    final normalized = folder;
+    return _enqueue('refresh:$normalized', () => _sync(normalized));
+  }
 
   Future<ScanStats> _enqueue(String key, Future<ScanStats> Function() job) {
     final existing = _queued[key];
@@ -136,48 +147,47 @@ class Indexer {
 
   // ---------------------------------------------------------------- walking
 
-  /// Lists [dir] (non-recursive) skipping hidden names and links. Returns
-  /// null when the directory cannot be read.
-  List<_Found>? _listDir(String dir) {
+  /// Lists [dir] (non-recursive, async) skipping hidden names and links.
+  /// Returns null when the directory cannot be read.
+  Future<List<_Found>?> _listDir(String dir) async {
     try {
-      final out = <_Found>[];
-      for (final e in Directory(dir).listSync(followLinks: false)) {
-        final name = p.basename(e.path);
-        if (isHiddenName(name)) continue;
-        final type = FileSystemEntity.typeSync(e.path, followLinks: false);
-        if (type != FileSystemEntityType.file &&
-            type != FileSystemEntityType.directory) {
-          continue;
-        }
-        final st = e.statSync();
-        final isDir = type == FileSystemEntityType.directory;
-        out.add(
-          _Found(
-            '$dir/$name',
-            dir,
-            isDir,
-            isDir ? 0 : st.size,
-            st.modified.millisecondsSinceEpoch,
-          ),
-        );
+      final entities = <FileSystemEntity>[];
+      await for (final e in Directory(dir).list(followLinks: false)) {
+        if (isHiddenName(p.basename(e.path))) continue;
+        if (e is File || e is Directory) entities.add(e);
       }
-      return out;
+      final stats = await Future.wait([for (final e in entities) e.stat()]);
+      return [
+        for (var i = 0; i < entities.length; i++)
+          if (stats[i].type != FileSystemEntityType.notFound)
+            _Found(
+              '$dir/${p.basename(entities[i].path)}',
+              dir,
+              entities[i] is Directory,
+              entities[i] is Directory ? 0 : stats[i].size,
+              stats[i].modified.millisecondsSinceEpoch,
+            ),
+      ];
     } on FileSystemException {
       return null;
     }
   }
 
   /// Walks [dir] recursively. Directories that cannot be read are added to
-  /// [unreadable].
-  void _walk(String dir, List<_Found> out, Set<String> unreadable) {
-    final items = _listDir(dir);
+  /// [unreadable]. Hidden subtrees are never entered.
+  Future<void> _walk(
+    String dir,
+    List<_Found> out,
+    Set<String> unreadable,
+  ) async {
+    final items = await _listDir(dir);
     if (items == null) {
       unreadable.add(dir);
       return;
     }
     for (final f in items) {
       out.add(f);
-      if (f.isDir) _walk(f.path, out, unreadable);
+      if (f.isDir) await _walk(f.path, out, unreadable);
     }
   }
 
@@ -187,27 +197,34 @@ class Indexer {
     final found = <_Found>[];
     final unreadable = <String>{};
     final Map<String, (int, int)> known;
+    final Set<String> knownFolders;
     final isRefresh = folder != null;
 
     if (!isRefresh) {
       if (!Directory(root).existsSync()) {
         throw FileSystemException('Root folder not found', root);
       }
-      _walk(root, found, unreadable);
+      await _walk(root, found, unreadable);
       known = db.fingerprints();
+      knownFolders = {
+        for (final e in db.descendants(root, kinds: {FileKind.folder})) e.path,
+      };
     } else {
       if (folder != root && !Directory(folder).existsSync()) {
         // The folder itself is gone.
         return _removeOnly(folder);
       }
-      final direct = _listDir(folder);
+      final direct = await _listDir(folder);
       if (direct == null) return const ScanStats(failed: 1);
-      known = {
-        for (final c in db.children(folder)) c.path: (c.size, c.mtimeMs),
+      final kids = db.children(folder);
+      known = {for (final c in kids) c.path: (c.size, c.mtimeMs)};
+      knownFolders = {
+        for (final c in kids)
+          if (c.kind == FileKind.folder) c.path,
       };
       if (folder != root && db.get(folder) == null) {
         // Unknown folder: index it like a new subfolder.
-        final st = Directory(folder).statSync();
+        final st = await Directory(folder).stat();
         found.add(
           _Found(
             folder,
@@ -217,16 +234,25 @@ class Indexer {
             st.modified.millisecondsSinceEpoch,
           ),
         );
-        _walk(folder, found, unreadable);
+        await _walk(folder, found, unreadable);
       } else {
         for (final f in direct) {
           found.add(f);
-          if (f.isDir && !known.containsKey(f.path)) {
-            _walk(f.path, found, unreadable);
+          if (f.isDir &&
+              (!known.containsKey(f.path) || !knownFolders.contains(f.path))) {
+            await _walk(f.path, found, unreadable);
           }
         }
       }
     }
+
+    // A path whose kind flipped (file <-> folder) is removed and re-added.
+    final replaced = <String>{
+      for (final f in found)
+        if (known.containsKey(f.path) &&
+            f.isDir != knownFolders.contains(f.path))
+          f.path,
+    };
 
     // What to remove.
     final foundPaths = {for (final f in found) f.path};
@@ -235,6 +261,7 @@ class Indexer {
         if (!foundPaths.contains(path) &&
             !unreadable.any((u) => path.startsWith('$u/')))
           path,
+      ...replaced,
     };
     final removeTops = [
       for (final path in gone)
@@ -250,7 +277,7 @@ class Indexer {
     final newDirs = <_Found>[];
     final changedFiles = <(_Found, bool)>[];
     for (final f in found) {
-      final fp = known[f.path];
+      final fp = replaced.contains(f.path) ? null : known[f.path];
       if (f.isDir) {
         if (fp == null) newDirs.add(f);
       } else if (fp == null) {
@@ -262,7 +289,7 @@ class Indexer {
 
     // Extraction happens outside the DB transaction (it awaits).
     final results = await _extractAll([for (final c in changedFiles) c.$1]);
-    var failed = 0;
+    var failed = unreadable.length;
     for (final r in results) {
       if (r.failed) failed++;
     }
@@ -440,7 +467,7 @@ class Indexer {
 
   String _thumbFile(_Found f) {
     final key = sha1
-        .convert(utf8.encode('${f.name}${f.size}${f.mtimeMs}'))
+        .convert(utf8.encode('${f.name}|${f.size}|${f.mtimeMs}'))
         .toString();
     return '$thumbsDir/$key.png';
   }

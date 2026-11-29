@@ -44,6 +44,7 @@ void main() {
   }
 
   tearDown(() async {
+    Process.runSync('chmod', ['-R', '755', tree.path]);
     indexer.dispose();
     db.close();
     await tree.delete(recursive: true);
@@ -154,8 +155,6 @@ void main() {
     await setUpTree(basicTree());
     await indexer.scan();
     File('$root/p/new.stl').writeAsBytesSync(binaryStl(unitTetra));
-    File('$root/p/extra').createSync(recursive: true); // placeholder, replaced
-    File('$root/p/extra').deleteSync();
     Directory('$root/p/extra').createSync();
     File('$root/p/extra/b.stl').writeAsBytesSync(binaryStl(unitTetra));
     final old = db.get('$root/p/files/a.stl')!;
@@ -206,6 +205,7 @@ void main() {
       db.descendants(root).where((e) => e.path.startsWith('$root/p/')),
       isEmpty,
     );
+    expect(db.get('$root/p'), isNull);
     expect(db.get('$root/p2/files/a.stl'), isNotNull);
     expect(db.roleOf('$root/p2'), FolderRole.project);
   });
@@ -267,4 +267,67 @@ void main() {
     expect(db.get('$root/a.md')!.kind, FileKind.markdown);
     expect(db.search('there'), hasLength(1));
   });
+  test('file replaced by folder (and back) converges', () async {
+    await setUpTree({'p/x': 'plain file', 'p/a.stl': binaryStl(unitTetra)});
+    await indexer.scan();
+    expect(db.get('$root/p/x')!.kind, FileKind.other);
+    File('$root/p/x').deleteSync();
+    Directory('$root/p/x').createSync();
+    File('$root/p/x/b.stl').writeAsBytesSync(binaryStl(unitTetra));
+    final s = await indexer.scan();
+    expect(s.removed, 1);
+    expect(s.added, 2); // folder x and b.stl
+    expect(db.get('$root/p/x')!.kind, FileKind.folder);
+    expect(db.get('$root/p/x/b.stl')!.thumbPath, isNotNull);
+    expect(db.roleOf('$root/p/x'), FolderRole.project);
+    expect(db.roleOf('$root/p'), FolderRole.category);
+    expect((await indexer.scan()).changedAnything, isFalse);
+
+    Directory('$root/p/x').deleteSync(recursive: true);
+    File('$root/p/x').writeAsStringSync('plain again');
+    final back = await indexer.scan();
+    expect(back.removed, 2);
+    expect(db.get('$root/p/x')!.kind, FileKind.other);
+    expect(db.get('$root/p/x/b.stl'), isNull);
+    expect((await indexer.scan()).changedAnything, isFalse);
+  });
+
+  test('refreshFolder handles replaced entries too', () async {
+    await setUpTree({'p/x': 'plain file', 'p/a.stl': binaryStl(unitTetra)});
+    await indexer.scan();
+    File('$root/p/x').deleteSync();
+    Directory('$root/p/x').createSync();
+    File('$root/p/x/b.stl').writeAsBytesSync(binaryStl(unitTetra));
+    await indexer.refreshFolder('$root/p');
+    expect(db.get('$root/p/x')!.kind, FileKind.folder);
+    expect(db.get('$root/p/x/b.stl'), isNotNull);
+  });
+
+  test('refreshFolder normalises and validates its argument', () async {
+    await setUpTree(basicTree());
+    await indexer.scan();
+    File('$root/p/new.stl').writeAsBytesSync(binaryStl(unitTetra));
+    final s = await indexer.refreshFolder('$root/p/');
+    expect(s.added, 1);
+    File('$root/top.txt').writeAsStringSync('top');
+    expect((await indexer.refreshFolder(root)).added, 1);
+    expect(() => indexer.refreshFolder('/tmp'), throwsArgumentError);
+    expect(() => indexer.refreshFolder('${root}2/p'), throwsArgumentError);
+  });
+
+  test(
+    'unreadable directories count as failed and keep their entries',
+    () async {
+      await setUpTree({
+        'p/a.stl': binaryStl(unitTetra),
+        'q/secret/b.stl': binaryStl(unitTetra),
+      });
+      await indexer.scan();
+      Process.runSync('chmod', ['000', '$root/q/secret']);
+      final s = await indexer.scan();
+      expect(s.failed, 1);
+      expect(s.removed, 0);
+      expect(db.get('$root/q/secret/b.stl'), isNotNull);
+    },
+  );
 }
