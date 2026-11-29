@@ -133,6 +133,38 @@ void main() {
     expect(t.getSize(find.byKey(const ValueKey('tree-slot'))).width, 160);
   });
 
+  testWidgets('drag starts from the clamped width, not the saved one', (
+    t,
+  ) async {
+    state.settings.treeWidth = 900;
+    state.settings.detailsWidth = 600;
+    await pumpScreen(t);
+    final tree = find.byKey(const ValueKey('tree-slot'));
+    // 1600 - 12 - 300 (middle) - 600 (details) = 688 < 900 saved, > 160 min.
+    expect(t.getSize(tree).width, 688);
+    expect(state.settings.treeWidth, 900); // layout alone does not rewrite
+    await t.drag(
+      find.byKey(const ValueKey('divider-tree')),
+      const Offset(-100, 0),
+    );
+    await t.pumpAndSettle();
+    expect(t.getSize(tree).width, 588);
+    expect(state.settings.treeWidth, 588);
+  });
+
+  testWidgets('dragging the details divider right narrows details', (t) async {
+    await pumpScreen(t);
+    final details = find.byKey(const ValueKey('details-slot'));
+    expect(t.getSize(details).width, 320);
+    await t.drag(
+      find.byKey(const ValueKey('divider-details')),
+      const Offset(50, 0),
+    );
+    await t.pumpAndSettle();
+    expect(t.getSize(details).width, 270);
+    expect(state.settings.detailsWidth, 270);
+  });
+
   testWidgets('chooseRoot persists and scans', (t) async {
     expect(indexer.calls, ['scan']);
     expect(state.currentFolder, '/r');
