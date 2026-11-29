@@ -1,7 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { STLLoader } from 'three/addons/loaders/STLLoader.js';
-import { ThreeMFLoader } from 'three/addons/loaders/3MFLoader.js';
 
 // Z-up, as in slicers and CAD.
 THREE.Object3D.DEFAULT_UP.set(0, 0, 1);
@@ -25,13 +24,12 @@ async function main() {
   const buffer = await res.arrayBuffer();
 
   let object;
-  if (name.endsWith('.stl')) {
+  // 3MF files arrive already converted to STL by the /mesh route.
+  if (name.endsWith('.stl') || name.endsWith('.3mf')) {
     const geometry = new STLLoader().parse(buffer);
     geometry.computeVertexNormals();
     object = new THREE.Mesh(geometry,
       new THREE.MeshStandardMaterial({ color: 0x8a9db5, roughness: 0.6, metalness: 0.1 }));
-  } else if (name.endsWith('.3mf')) {
-    object = new ThreeMFLoader().parse(buffer);
   } else {
     throw new Error('Unsupported file type');
   }

@@ -102,15 +102,7 @@ void main() {
   });
 
   test('mesh follows components into 3D/Objects/*.model', () {
-    const obj = '''<model><resources><object id="1"><mesh><vertices>
-<vertex x="0" y="0" z="0"/><vertex x="1" y="0" z="0"/><vertex x="0" y="1" z="0"/>
-</vertices><triangles><triangle v1="0" v2="1" v3="2"/></triangles></mesh></object></resources></model>''';
-    final bytes = _zip({
-      '3D/3dmodel.model': '''<model><resources>
-<object id="2" name="Split"><components><component p:path="/3D/Objects/o.model" objectid="1" transform="1 0 0 0 1 0 0 0 1 5 0 0"/></components></object>
-</resources><build><item objectid="2"/></build></model>''',
-      '3D/Objects/o.model': obj,
-    });
+    final bytes = componentThreeMf();
     final info = readThreeMf(bytes);
     expect(info.objectNames, ['Split']);
     final m = readThreeMfMesh(bytes);

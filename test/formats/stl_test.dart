@@ -55,4 +55,13 @@ void main() {
       );
     }
   });
+
+  test('encodeBinaryStl round-trips through parseStl', () {
+    final m = parseStl(binaryStl(unitTetra));
+    final out = encodeBinaryStl(m);
+    expect(out.length, 84 + 50 * 4);
+    final back = parseStl(out);
+    expect(back.triangleCount, 4);
+    expect(back.vertices, m.vertices);
+  });
 }

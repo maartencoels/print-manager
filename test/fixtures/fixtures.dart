@@ -136,6 +136,26 @@ Uint8List threeMf({
   return Uint8List.fromList(ZipEncoder().encode(archive));
 }
 
+/// A component-style 3MF: the build item references an object whose mesh
+/// lives in `3D/Objects/o.model` (one triangle, shifted +5 in X).
+Uint8List componentThreeMf() {
+  const obj = '''<model><resources><object id="1"><mesh><vertices>
+<vertex x="0" y="0" z="0"/><vertex x="1" y="0" z="0"/><vertex x="0" y="1" z="0"/>
+</vertices><triangles><triangle v1="0" v2="1" v3="2"/></triangles></mesh></object></resources></model>''';
+  const root = '''<model><resources>
+<object id="2" name="Split"><components><component p:path="/3D/Objects/o.model" objectid="1" transform="1 0 0 0 1 0 0 0 1 5 0 0"/></components></object>
+</resources><build><item objectid="2"/></build></model>''';
+  final a = Archive();
+  for (final e in {
+    '3D/3dmodel.model': root,
+    '3D/Objects/o.model': obj,
+  }.entries) {
+    final d = utf8.encode(e.value);
+    a.addFile(ArchiveFile(e.key, d.length, d));
+  }
+  return Uint8List.fromList(ZipEncoder().encode(a));
+}
+
 /// Creates a temp directory holding [files] (relative path -> `Uint8List` or
 /// `String` content). Intermediate folders are created; a key ending in `/`
 /// creates an empty folder. The caller deletes the directory.

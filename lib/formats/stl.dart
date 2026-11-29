@@ -80,3 +80,22 @@ Mesh _parseAscii(Uint8List b) {
   if (triangles == 0) throw const FormatException('No triangles found in STL');
   return Mesh(out.sublist(0, triangles * 9)); // trimmed copy
 }
+
+/// Encodes [mesh] as binary STL (zero header, zero normals, zero attributes).
+Uint8List encodeBinaryStl(Mesh mesh) {
+  final count = mesh.triangleCount;
+  final out = Uint8List(84 + 50 * count);
+  final data = ByteData.sublistView(out);
+  data.setUint32(80, count, Endian.little);
+  var o = 84;
+  var k = 0;
+  for (var t = 0; t < count; t++) {
+    o += 12; // normal left as zero
+    for (var i = 0; i < 9; i++) {
+      data.setFloat32(o, mesh.vertices[k++], Endian.little);
+      o += 4;
+    }
+    o += 2; // attribute byte count
+  }
+  return out;
+}

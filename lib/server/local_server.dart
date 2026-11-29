@@ -1,8 +1,12 @@
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:path/path.dart' as p;
+
+import '../formats/stl.dart';
+import '../formats/three_mf.dart';
 
 /// Loopback HTTP server for the preview WebView: serves the vendored viewer
 /// assets and, read-only, files inside [root]. Every URL starts with a random
@@ -38,12 +42,27 @@ class LocalServer {
     queryParameters: {'path': filePath},
   );
 
+  /// Serves a 3MF's merged mesh as binary STL.
+  Uri meshUri(String filePath) => Uri(
+    scheme: 'http',
+    host: '127.0.0.1',
+    port: _server.port,
+    pathSegments: [_token, 'mesh'],
+    queryParameters: {'path': filePath},
+  );
+
   Uri viewerUri(String filePath) => Uri(
     scheme: 'http',
     host: '127.0.0.1',
     port: _server.port,
     pathSegments: [_token, 'viewer', 'index.html'],
-    queryParameters: {'file': fileUri(filePath).toString()},
+    queryParameters: {
+      'file':
+          (filePath.toLowerCase().endsWith('.3mf')
+                  ? meshUri(filePath)
+                  : fileUri(filePath))
+              .toString(),
+    },
   );
 
   Future<void> close() => _server.close(force: true);
@@ -88,6 +107,9 @@ class LocalServer {
       if (segs[1] == 'file' && segs.length == 2) {
         return await _serveFile(req, req.uri.queryParameters['path']);
       }
+      if (segs[1] == 'mesh' && segs.length == 2) {
+        return await _serveMesh(req, req.uri.queryParameters['path']);
+      }
       if (segs[1] == 'viewer' && segs.length > 2) {
         return await _serveAsset(req, segs.sublist(2));
       }
@@ -128,21 +150,53 @@ class LocalServer {
     await req.response.close();
   }
 
-  Future<void> _serveFile(HttpRequest req, String? path) async {
+  /// Validates a requested absolute [path] (absolute, inside the root, an
+  /// existing file). Sends the error response and returns null otherwise.
+  Future<String?> _checkedFile(HttpRequest req, String? path) async {
     if (path == null || path.isEmpty || !p.isAbsolute(path)) {
-      return _fail(req, HttpStatus.notFound);
+      await _fail(req, HttpStatus.notFound);
+      return null;
     }
     final resolved = _resolveLenient(p.canonicalize(path));
-    if (!_insideRoot(resolved)) return await _fail(req, HttpStatus.forbidden);
-    if (FileSystemEntity.typeSync(resolved) != FileSystemEntityType.file) {
-      return await _fail(req, HttpStatus.notFound);
+    if (!_insideRoot(resolved)) {
+      await _fail(req, HttpStatus.forbidden);
+      return null;
     }
+    if (FileSystemEntity.typeSync(resolved) != FileSystemEntityType.file) {
+      await _fail(req, HttpStatus.notFound);
+      return null;
+    }
+    return resolved;
+  }
+
+  Future<void> _serveFile(HttpRequest req, String? path) async {
+    final resolved = await _checkedFile(req, path);
+    if (resolved == null) return;
     final file = File(resolved);
     req.response
       ..headers.contentType = _contentType(resolved)
       ..contentLength = await file.length();
     if (req.method == 'HEAD') return await req.response.close();
     await req.response.addStream(file.openRead());
+    await req.response.close();
+  }
+
+  Future<void> _serveMesh(HttpRequest req, String? path) async {
+    final resolved = await _checkedFile(req, path);
+    if (resolved == null) return;
+    final Uint8List stl;
+    try {
+      stl = await Isolate.run(
+        () =>
+            encodeBinaryStl(readThreeMfMesh(File(resolved).readAsBytesSync())),
+      );
+    } on FormatException {
+      return await _fail(req, HttpStatus.unprocessableEntity);
+    }
+    req.response
+      ..headers.contentType = ContentType('model', 'stl')
+      ..contentLength = stl.length;
+    if (req.method != 'HEAD') req.response.add(stl);
     await req.response.close();
   }
 

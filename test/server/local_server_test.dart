@@ -2,7 +2,10 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:print_browser/formats/stl.dart';
 import 'package:print_browser/server/local_server.dart';
+
+import '../fixtures/fixtures.dart';
 
 void main() {
   late Directory tmp;
@@ -31,6 +34,8 @@ void main() {
     root = '${tmp.path}/root';
     await Directory('$root/sub').create(recursive: true);
     await File('$root/sub/Hot+End & 180°.stl').writeAsBytes(bytes);
+    await File('$root/sub/Bambu part.3mf').writeAsBytes(componentThreeMf());
+    await File('$root/sub/broken.3mf').writeAsBytes([1, 2, 3]);
     await File('${tmp.path}/outside.stl').writeAsBytes(bytes);
     await File('${tmp.path}/root2.stl').writeAsBytes(bytes);
     await Link('$root/escape').create(tmp.path);
@@ -133,5 +138,34 @@ void main() {
     final inner = Uri.parse(u.queryParameters['file']!);
     expect(inner.path, endsWith('/file'));
     expect(inner.queryParameters['path'], '$root/sub/Hot+End & 180°.stl');
+  });
+
+  test('mesh route serves a 3MF as binary STL', () async {
+    final (status, type, body) = await get(
+      server.meshUri('$root/sub/Bambu part.3mf'),
+    );
+    expect(status, 200);
+    expect(type, startsWith('model/stl'));
+    expect(parseStl(Uint8List.fromList(body)).triangleCount, 1);
+  });
+
+  test(
+    'mesh route: unparsable 3MF is 422, outside root 403, missing 404',
+    () async {
+      expect((await get(server.meshUri('$root/sub/broken.3mf'))).$1, 422);
+      expect((await get(server.meshUri('${tmp.path}/outside.stl'))).$1, 403);
+      expect((await get(server.meshUri('$root/sub/none.3mf'))).$1, 404);
+    },
+  );
+
+  test('viewerUri uses the mesh route for .3mf only', () {
+    expect(
+      server.viewerUri('$root/a.3MF').queryParameters['file'],
+      contains('/mesh?'),
+    );
+    expect(
+      server.viewerUri('$root/a.stl').queryParameters['file'],
+      contains('/file?'),
+    );
   });
 }
