@@ -1,9 +1,17 @@
 import 'package:file_selector/file_selector.dart';
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../app/app_state.dart';
+import '../platform/file_actions.dart';
+import '../platform/native_bridge.dart';
+import '../server/local_server.dart';
+import 'details_pane.dart';
 import 'entry_grid.dart';
+import 'previews/web_preview.dart';
 import 'folder_tree.dart';
+
+final _noServer = ValueNotifier<LocalServer?>(null);
 
 typedef DirectoryPicker = Future<String?> Function();
 
@@ -12,10 +20,22 @@ class BrowserScreen extends StatelessWidget {
     super.key,
     required this.state,
     this.pickDirectory = getDirectoryPath,
+    this.fileActions,
+    this.copyToPasteboard,
+    this.server,
+    this.pickZipDestination = pickDesktopDirectory,
+    this.previewBuilder = defaultWebPreview,
   });
 
   final AppState state;
   final DirectoryPicker pickDirectory;
+
+  /// Details pane collaborators; defaults are the real implementations.
+  final FileActions? fileActions;
+  final CopyToPasteboard? copyToPasteboard;
+  final ValueListenable<LocalServer?>? server;
+  final DirectoryPicker pickZipDestination;
+  final WebPreviewBuilder previewBuilder;
 
   @override
   Widget build(BuildContext context) {
@@ -41,11 +61,18 @@ class BrowserScreen extends StatelessWidget {
                     // state.query is non-empty.
                     Expanded(child: EntryGrid(state: state)),
                     const VerticalDivider(width: 1),
-                    // Task 10: details pane.
-                    const SizedBox(
-                      key: ValueKey('details-slot'),
+                    SizedBox(
+                      key: const ValueKey('details-slot'),
                       width: 320,
-                      child: Center(child: Text('Details')),
+                      child: DetailsPane(
+                        state: state,
+                        actions: fileActions ?? FileActions(),
+                        copyToPasteboard:
+                            copyToPasteboard ?? NativeBridge().copyToPasteboard,
+                        server: server ?? _noServer,
+                        pickDirectory: pickZipDestination,
+                        previewBuilder: previewBuilder,
+                      ),
                     ),
                   ],
                 ),
