@@ -14,7 +14,13 @@ import 'settings.dart';
 enum GridFilter { models, images, documents, all }
 
 /// Opens (or creates) the index and indexer for a root folder.
-typedef OpenIndex = ({IndexDb db, Indexer indexer}) Function(String root);
+///
+/// [previousRoot] is the root the app was using before (null on first use);
+/// when it differs from [root] the factory must discard the old index.
+typedef OpenIndex = ({IndexDb db, Indexer indexer}) Function(
+  String root, {
+  String? previousRoot,
+});
 
 Set<FileKind> kindsFor(GridFilter f) => switch (f) {
   GridFilter.models => {FileKind.stl, FileKind.threeMf},
@@ -54,28 +60,68 @@ class AppState extends ChangeNotifier {
 
   List<EntryRecord>? _gridCache;
   final Map<String, int> _counts = {};
+  final Map<String, List<EntryRecord>> _treeKids = {};
 
   IndexDb? get db => _db;
   Indexer? get indexer => _indexer;
   bool get indexing => _running > 0;
 
-  /// Opens the index for the persisted root (if any) and scans it.
+  /// Opens the index for the persisted root (if any) and scans it. Never
+  /// throws; failures end up in [lastError].
   Future<void> start() async {
     final r = settings.rootPath;
-    if (r != null) await _open(r);
+    if (r == null) return;
+    if (await _open(r, previousRoot: r)) unawaited(_scan());
   }
 
+  /// Switches to [path]. Never throws; on failure the previous root stays
+  /// active (or the state is empty if there was none) and [lastError] is set.
   Future<void> chooseRoot(String path) async {
+    final previous = settings.rootPath;
+    if (!await _open(path, previousRoot: previous)) return;
     settings.rootPath = path;
-    await settings.save(settingsFile);
-    await _open(path);
+    try {
+      await settings.save(settingsFile);
+    } catch (e) {
+      _fail(e);
+    }
+    unawaited(_scan());
   }
 
-  Future<void> _open(String path) async {
-    await _sub?.cancel();
-    _indexer?.dispose();
-    _db?.close();
-    final handle = openIndex(path);
+  void _fail(Object e) {
+    lastError = e;
+    debugPrint('Print Browser error: $e');
+    if (!_disposed) notifyListeners();
+  }
+
+  void dismissError() {
+    lastError = null;
+    notifyListeners();
+  }
+
+  ({IndexDb db, Indexer indexer})? _tryOpen(String path, String? previousRoot) {
+    try {
+      return openIndex(path, previousRoot: previousRoot);
+    } catch (e) {
+      _fail(e);
+      return null;
+    }
+  }
+
+  void _release() {
+    _sub?.cancel();
+    _sub = null;
+    try {
+      _indexer?.dispose();
+      _db?.close();
+    } catch (e) {
+      _fail(e);
+    }
+    _indexer = null;
+    _db = null;
+  }
+
+  void _adopt(({IndexDb db, Indexer indexer}) handle, String path) {
     _db = handle.db;
     _indexer = handle.indexer;
     if (settings.projectOverrides.isNotEmpty) {
@@ -88,7 +134,47 @@ class AppState extends ChangeNotifier {
     query = '';
     _invalidate(notify: false);
     notifyListeners();
-    await _track(_indexer!.scan());
+  }
+
+  /// Opens the index for [path] and swaps it in. Returns false (leaving the
+  /// current root usable) if it could not be opened.
+  Future<bool> _open(String path, {String? previousRoot}) async =>
+      _openAndSwap(path, previousRoot);
+
+  bool _openAndSwap(String path, String? previousRoot) {
+    final oldRoot = root;
+    if (_db != null && previousRoot != path) {
+      // The old index file is about to be deleted by the factory, so the old
+      // connection must be closed first; reopen the old root if that fails.
+      _release();
+      final h = _tryOpen(path, previousRoot);
+      if (h != null) {
+        _adopt(h, path);
+        return true;
+      }
+      if (oldRoot != null) {
+        final back = _tryOpen(oldRoot, oldRoot);
+        if (back != null) {
+          _adopt(back, oldRoot);
+          unawaited(_scan());
+        } else {
+          root = currentFolder = null;
+          _invalidate();
+        }
+      }
+      return false;
+    }
+    final h = _tryOpen(path, previousRoot);
+    if (h == null) return false;
+    _release();
+    _adopt(h, path);
+    return true;
+  }
+
+  Future<void> _scan() {
+    final i = _indexer;
+    if (i == null) return Future.value();
+    return _track(Future.sync(i.scan));
   }
 
   Future<void> _track(Future<Object?> job) async {
@@ -98,6 +184,7 @@ class AppState extends ChangeNotifier {
       await job;
     } catch (e) {
       lastError = e;
+      debugPrint('Print Browser error: $e');
     } finally {
       _running--;
       if (!_disposed) _invalidate();
@@ -107,13 +194,11 @@ class AppState extends ChangeNotifier {
   void _invalidate({bool notify = true}) {
     _gridCache = null;
     _counts.clear();
+    _treeKids.clear();
     if (notify && !_disposed) notifyListeners();
   }
 
-  Future<void> refreshAll() async {
-    final i = _indexer;
-    if (i != null) await _track(i.scan());
-  }
+  Future<void> refreshAll() => _scan();
 
   void openFolder(String path) {
     currentFolder = path;
@@ -154,7 +239,11 @@ class AppState extends ChangeNotifier {
     } else {
       settings.projectOverrides[folder] = isProject;
     }
-    await settings.save(settingsFile);
+    try {
+      await settings.save(settingsFile);
+    } catch (e) {
+      _fail(e);
+    }
     _indexer?.setOverrides(Map.of(settings.projectOverrides));
   }
 
@@ -196,15 +285,18 @@ class AppState extends ChangeNotifier {
   List<EntryRecord> treeChildren(String folder) {
     final db = _db;
     if (db == null) return const [];
-    return _sorted(
-      db
-          .children(folder)
-          .where(
-            (e) =>
-                e.kind == FileKind.folder &&
-                !_hidden(e) &&
-                db.roleOf(e.path) != FolderRole.part,
-          ),
+    return _treeKids.putIfAbsent(
+      folder,
+      () => _sorted(
+        db
+            .children(folder)
+            .where(
+              (e) =>
+                  e.kind == FileKind.folder &&
+                  !_hidden(e) &&
+                  db.roleOf(e.path) != FolderRole.part,
+            ),
+      ),
     );
   }
 

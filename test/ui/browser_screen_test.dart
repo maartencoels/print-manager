@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:print_browser/app/app_state.dart';
+import 'package:print_browser/app/cache.dart';
 import 'package:print_browser/app/settings.dart';
 import 'package:print_browser/core/file_kind.dart';
 import 'package:print_browser/index/index_db.dart';
@@ -12,11 +13,13 @@ import 'package:print_browser/library/project_detection.dart';
 import 'package:print_browser/ui/browser_screen.dart';
 
 class FakeIndexer implements Indexer {
+  Object? scanError;
   final calls = <String>[];
   final _c = Stream<void>.empty();
   @override
   Future<ScanStats> scan() async {
     calls.add('scan');
+    if (scanError != null) throw scanError!;
     return const ScanStats();
   }
 
@@ -84,7 +87,7 @@ void main() {
     state = AppState(
       settings: Settings(),
       settingsFile: File('${tmp.path}/settings.json'),
-      openIndex: (root) => (db: db, indexer: indexer),
+      openIndex: (root, {previousRoot}) => (db: db, indexer: indexer),
     );
     await state.chooseRoot('/r');
   });
@@ -187,5 +190,86 @@ void main() {
     });
     await state.setProjectOverride('/r/Other', null);
     expect((await Settings.load(state.settingsFile)).projectOverrides, isEmpty);
+  });
+
+  testWidgets('scan failure is shown and dismissible', (t) async {
+    await pumpScreen(t);
+    indexer.scanError = StateError('boom');
+    await t.tap(find.byTooltip('Refresh everything'));
+    await t.pump();
+    await t.pump();
+    expect(find.textContaining('boom'), findsOneWidget);
+    await t.tap(find.byTooltip('Dismiss'));
+    await t.pump();
+    expect(find.textContaining('boom'), findsNothing);
+  });
+
+  test(
+    'failing openIndex does not throw and keeps the old root usable',
+    () async {
+      var calls = 0;
+      final s = AppState(
+        settings: Settings(),
+        settingsFile: File('${tmp.path}/s2.json'),
+        openIndex: (root, {previousRoot}) {
+          calls++;
+          if (root == '/bad') throw StateError('cannot open');
+          return (db: IndexDb.memory(root: root), indexer: FakeIndexer());
+        },
+      );
+      await s.chooseRoot('/ok');
+      await s.chooseRoot('/bad');
+      expect(s.lastError.toString(), contains('cannot open'));
+      expect(s.root, '/ok');
+      expect(s.settings.rootPath, '/ok');
+      expect(s.gridEntries, isEmpty); // db still open and queryable
+      expect(calls, greaterThanOrEqualTo(3)); // /ok, /bad, rollback to /ok
+      await s.refreshAll();
+      s.dispose();
+    },
+  );
+
+  test('failing openIndex at startup is captured', () async {
+    final s = AppState(
+      settings: Settings(rootPath: '/bad'),
+      settingsFile: File('${tmp.path}/s3.json'),
+      openIndex: (root, {previousRoot}) => throw StateError('nope'),
+    );
+    await s.start();
+    expect(s.root, isNull);
+    expect(s.lastError.toString(), contains('nope'));
+    await s.chooseRoot('/x');
+    expect(s.root, isNull);
+    s.dispose();
+  });
+
+  test('openIndex gets previousRoot', () async {
+    final seen = <String?>[];
+    final s = AppState(
+      settings: Settings(),
+      settingsFile: File('${tmp.path}/s4.json'),
+      openIndex: (root, {previousRoot}) {
+        seen.add(previousRoot);
+        return (db: IndexDb.memory(root: root), indexer: FakeIndexer());
+      },
+    );
+    await s.chooseRoot('/a');
+    await s.chooseRoot('/b');
+    expect(seen, [null, '/a']);
+    s.dispose();
+  });
+
+  test('prepareCacheForRoot deletes index.db only when the root changed', () {
+    final cache = Directory('${tmp.path}/cache')..createSync();
+    for (final n in ['index.db', 'index.db-wal', 'index.db-shm']) {
+      File('${cache.path}/$n').writeAsStringSync('x');
+    }
+    Directory('${cache.path}/thumbs').createSync();
+    File('${cache.path}/thumbs/a.png').writeAsStringSync('x');
+    expect(prepareCacheForRoot(cache, '/a', '/a'), isFalse);
+    expect(File('${cache.path}/index.db').existsSync(), isTrue);
+    expect(prepareCacheForRoot(cache, '/a', '/b'), isTrue);
+    expect(cache.listSync().map((e) => e.path.split('/').last), ['thumbs']);
+    expect(File('${cache.path}/thumbs/a.png').existsSync(), isTrue);
   });
 }

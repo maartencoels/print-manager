@@ -27,6 +27,7 @@ class BrowserScreen extends StatelessWidget {
           body: Column(
             children: [
               _TopBar(state: state),
+              _ErrorBar(state: state),
               SizedBox(
                 height: 3,
                 child: state.indexing ? const LinearProgressIndicator() : null,
@@ -66,13 +67,19 @@ class _ChooseRoot extends StatelessWidget {
   Widget build(BuildContext context) {
     return Scaffold(
       body: Center(
-        child: FilledButton.icon(
-          icon: const Icon(Icons.folder_open),
-          label: const Text('Choose your 3D printing folder'),
-          onPressed: () async {
-            final dir = await pick();
-            if (dir != null) await state.chooseRoot(dir);
-          },
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _ErrorBar(state: state),
+            FilledButton.icon(
+              icon: const Icon(Icons.folder_open),
+              label: const Text('Choose your 3D printing folder'),
+              onPressed: () async {
+                final dir = await pick();
+                if (dir != null) await state.chooseRoot(dir);
+              },
+            ),
+          ],
         ),
       ),
     );
@@ -104,6 +111,35 @@ class _TopBar extends StatelessWidget {
             tooltip: 'Refresh everything',
             icon: const Icon(Icons.refresh),
             onPressed: state.refreshAll,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ErrorBar extends StatelessWidget {
+  const _ErrorBar({required this.state});
+  final AppState state;
+
+  @override
+  Widget build(BuildContext context) {
+    final e = state.lastError;
+    if (e == null) return const SizedBox.shrink();
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      key: const ValueKey('error-bar'),
+      color: scheme.errorContainer,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text('$e', style: TextStyle(color: scheme.onErrorContainer)),
+          ),
+          IconButton(
+            tooltip: 'Dismiss',
+            icon: const Icon(Icons.close),
+            onPressed: state.dismissError,
           ),
         ],
       ),

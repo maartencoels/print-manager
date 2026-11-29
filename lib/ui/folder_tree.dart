@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../app/app_state.dart';
+import '../index/records.dart';
 import '../library/project_detection.dart';
 
 /// Expandable tree of the root's folders. Children are read lazily from the
@@ -23,35 +24,40 @@ class _FolderTreeState extends State<FolderTree> {
       builder: (context, _) {
         final root = widget.state.root;
         if (root == null) return const SizedBox.shrink();
-        final rows = <Widget>[];
+        final rows = <({EntryRecord entry, int depth, bool kids})>[];
         void walk(String folder, int depth) {
           for (final f in widget.state.treeChildren(folder)) {
-            final role = widget.state.roleOf(f.path);
-            final open = _expanded.contains(f.path);
+            final isProject = widget.state.roleOf(f.path) == FolderRole.project;
             final hasKids =
-                role != FolderRole.project &&
-                widget.state.treeChildren(f.path).isNotEmpty;
-            rows.add(
-              _TreeRow(
-                key: ValueKey('tree:${f.path}'),
-                name: f.name,
-                depth: depth,
-                role: role,
-                expandable: hasKids,
-                expanded: open,
-                selected: widget.state.currentFolder == f.path,
-                onToggle: () => setState(() {
-                  open ? _expanded.remove(f.path) : _expanded.add(f.path);
-                }),
-                onTap: () => widget.state.openFolder(f.path),
-              ),
-            );
-            if (open && hasKids) walk(f.path, depth + 1);
+                !isProject && widget.state.treeChildren(f.path).isNotEmpty;
+            rows.add((entry: f, depth: depth, kids: hasKids));
+            if (hasKids && _expanded.contains(f.path)) walk(f.path, depth + 1);
           }
         }
 
         walk(root, 0);
-        return ListView(children: rows);
+        return ListView.builder(
+          itemCount: rows.length,
+          itemExtent: 30,
+          itemBuilder: (context, i) {
+            final r = rows[i];
+            final f = r.entry;
+            final open = _expanded.contains(f.path);
+            return _TreeRow(
+              key: ValueKey('tree:${f.path}'),
+              name: f.name,
+              depth: r.depth,
+              role: widget.state.roleOf(f.path),
+              expandable: r.kids,
+              expanded: open,
+              selected: widget.state.currentFolder == f.path,
+              onToggle: () => setState(() {
+                open ? _expanded.remove(f.path) : _expanded.add(f.path);
+              }),
+              onTap: () => widget.state.openFolder(f.path),
+            );
+          },
+        );
       },
     );
   }

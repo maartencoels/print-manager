@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
@@ -5,6 +6,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import 'app/app_state.dart';
+import 'app/cache.dart';
 import 'app/settings.dart';
 import 'index/index_db.dart';
 import 'index/indexer.dart';
@@ -18,9 +20,13 @@ Future<void> main() async {
   final settings = await Settings.load(settingsFile);
   final bridge = NativeBridge();
 
-  ({IndexDb db, Indexer indexer}) openIndex(String root) {
+  ({IndexDb db, Indexer indexer}) openIndex(
+    String root, {
+    String? previousRoot,
+  }) {
     final cache = Directory(p.join(support, 'cache'));
     final thumbs = Directory(p.join(cache.path, 'thumbs'));
+    prepareCacheForRoot(cache, previousRoot, root);
     IndexDb open() {
       thumbs.createSync(recursive: true);
       return IndexDb.open(p.join(cache.path, 'index.db'), root: root);
@@ -52,7 +58,7 @@ Future<void> main() async {
     openIndex: openIndex,
   );
   runApp(PrintBrowserApp(state: state));
-  state.start();
+  unawaited(state.start());
 }
 
 // Task 10 creates the LocalServer and passes it down; it is not started here.
