@@ -13,6 +13,7 @@ import 'details_pane.dart';
 import 'entry_grid.dart';
 import 'previews/web_preview.dart';
 import 'folder_tree.dart';
+import 'pane_divider.dart';
 import 'search_results.dart';
 
 final _noServer = ValueNotifier<ServerStatus>(const ServerStarting());
@@ -52,6 +53,15 @@ class _BrowserScreenState extends State<BrowserScreen> {
   final _focus = FocusNode();
   final _screenFocus = FocusNode(debugLabel: 'browser-screen');
   Timer? _timer;
+
+  static const _minTree = 160.0;
+  static const _minDetails = 260.0;
+  static const _minMiddle = 300.0;
+  static const _dividers = 12.0;
+
+  // In-flight drag widths; null when not dragging (settings are used).
+  double? _dragTree;
+  double? _dragDetails;
 
   AppState get state => widget.state;
 
@@ -105,6 +115,33 @@ class _BrowserScreenState extends State<BrowserScreen> {
     state.setQuery('');
   }
 
+  /// Effective pane widths: stored (or in-drag) values clamped to the window.
+  /// Minimums win if the window is too narrow. Never touches settings.
+  (double, double) _widths(double total) {
+    final avail = total - _dividers;
+    final d = (_dragDetails ?? state.settings.detailsWidth).clamp(
+      _minDetails,
+      (avail - _minMiddle - _minTree).clamp(_minDetails, double.infinity),
+    );
+    final t = (_dragTree ?? state.settings.treeWidth).clamp(
+      _minTree,
+      (avail - _minMiddle - d).clamp(_minTree, double.infinity),
+    );
+    return (t.toDouble(), d.toDouble());
+  }
+
+  void _endDrag(double total) {
+    if (_dragTree == null && _dragDetails == null) return;
+    final (t, d) = _widths(total);
+    final tree = _dragTree == null ? null : t;
+    final details = _dragDetails == null ? null : d;
+    setState(() {
+      _dragTree = null;
+      _dragDetails = null;
+    });
+    state.setPaneWidths(tree: tree, details: details);
+  }
+
   @override
   Widget build(BuildContext context) {
     final pickDirectory = widget.pickDirectory;
@@ -148,31 +185,54 @@ class _BrowserScreenState extends State<BrowserScreen> {
                         : null,
                   ),
                   Expanded(
-                    child: Row(
-                      children: [
-                        SizedBox(width: 240, child: FolderTree(state: state)),
-                        const VerticalDivider(width: 1),
-                        Expanded(
-                          child: state.query.trim().isEmpty
-                              ? EntryGrid(state: state)
-                              : SearchResults(state: state),
-                        ),
-                        const VerticalDivider(width: 1),
-                        SizedBox(
-                          key: const ValueKey('details-slot'),
-                          width: 320,
-                          child: DetailsPane(
-                            state: state,
-                            actions: fileActions ?? FileActions(),
-                            copyToPasteboard:
-                                copyToPasteboard ??
-                                NativeBridge().copyToPasteboard,
-                            server: server ?? _noServer,
-                            onRetryServer: onRetryServer,
-                            previewBuilder: previewBuilder,
-                          ),
-                        ),
-                      ],
+                    child: LayoutBuilder(
+                      builder: (context, box) {
+                        final total = box.maxWidth;
+                        final (tree, details) = _widths(total);
+                        return Row(
+                          children: [
+                            SizedBox(
+                              key: const ValueKey('tree-slot'),
+                              width: tree,
+                              child: FolderTree(state: state),
+                            ),
+                            PaneDivider(
+                              key: const ValueKey('divider-tree'),
+                              onDrag: (dx) => setState(
+                                () => _dragTree = (_dragTree ?? tree) + dx,
+                              ),
+                              onDragEnd: () => _endDrag(total),
+                            ),
+                            Expanded(
+                              child: state.query.trim().isEmpty
+                                  ? EntryGrid(state: state)
+                                  : SearchResults(state: state),
+                            ),
+                            PaneDivider(
+                              key: const ValueKey('divider-details'),
+                              onDrag: (dx) => setState(
+                                () => _dragDetails =
+                                    (_dragDetails ?? details) - dx,
+                              ),
+                              onDragEnd: () => _endDrag(total),
+                            ),
+                            SizedBox(
+                              key: const ValueKey('details-slot'),
+                              width: details,
+                              child: DetailsPane(
+                                state: state,
+                                actions: fileActions ?? FileActions(),
+                                copyToPasteboard:
+                                    copyToPasteboard ??
+                                    NativeBridge().copyToPasteboard,
+                                server: server ?? _noServer,
+                                onRetryServer: onRetryServer,
+                                previewBuilder: previewBuilder,
+                              ),
+                            ),
+                          ],
+                        );
+                      },
                     ),
                   ),
                 ],

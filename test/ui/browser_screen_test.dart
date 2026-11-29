@@ -106,6 +106,33 @@ void main() {
     await t.pump();
   }
 
+  testWidgets('dragging the tree divider resizes and persists', (t) async {
+    await pumpScreen(t);
+    await t.drag(
+      find.byKey(const ValueKey('divider-tree')),
+      const Offset(60, 0),
+    );
+    await t.pumpAndSettle();
+    expect(t.getSize(find.byKey(const ValueKey('tree-slot'))).width, 300);
+    expect(state.settings.treeWidth, 300);
+  });
+
+  testWidgets('widths clamp to minimums and to the window', (t) async {
+    state.settings.treeWidth = 1200;
+    state.settings.detailsWidth = 1200;
+    await pumpScreen(t);
+    final tree = t.getSize(find.byKey(const ValueKey('tree-slot'))).width;
+    final details = t.getSize(find.byKey(const ValueKey('details-slot'))).width;
+    expect(tree >= 160 && details >= 260, isTrue);
+    expect(1600 - tree - details - 12, greaterThanOrEqualTo(300));
+    await t.drag(
+      find.byKey(const ValueKey('divider-tree')),
+      const Offset(-1000, 0),
+    );
+    await t.pumpAndSettle();
+    expect(t.getSize(find.byKey(const ValueKey('tree-slot'))).width, 160);
+  });
+
   testWidgets('chooseRoot persists and scans', (t) async {
     expect(indexer.calls, ['scan']);
     expect(state.currentFolder, '/r');

@@ -240,6 +240,18 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Remembers pane widths (saved immediately; call on drag end).
+  Future<void> setPaneWidths({double? tree, double? details}) async {
+    if (tree != null) settings.treeWidth = tree;
+    if (details != null) settings.detailsWidth = details;
+    notifyListeners();
+    try {
+      await settings.save(settingsFile);
+    } catch (e) {
+      _fail(e);
+    }
+  }
+
   Future<void> setProjectOverride(String folder, bool? isProject) async {
     if (isProject == null) {
       settings.projectOverrides.remove(folder);

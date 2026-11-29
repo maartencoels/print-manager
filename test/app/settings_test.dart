@@ -33,4 +33,21 @@ void main() {
     f.writeAsStringSync('[1,2]');
     expect((await Settings.load(f)).rootPath, isNull);
   });
+
+  test('pane widths round-trip and default', () async {
+    final f = File('${dir.path}/w.json');
+    await (Settings()
+          ..treeWidth = 200
+          ..detailsWidth = 400)
+        .save(f);
+    final s = await Settings.load(f);
+    expect(s.treeWidth, 200);
+    expect(s.detailsWidth, 400);
+    f.writeAsStringSync('{}');
+    final d = await Settings.load(f);
+    expect(d.treeWidth, 240);
+    expect(d.detailsWidth, 320);
+    f.writeAsStringSync('{"treeWidth":"x"}');
+    expect((await Settings.load(f)).treeWidth, 240);
+  });
 }
