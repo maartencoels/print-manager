@@ -158,6 +158,28 @@ void main() {
     expect(info.objectNames, ['Star', 'Tom & Jerry', 'Plate A']);
   });
 
+  test('corrupt model_settings.config only drops the extra names', () {
+    final cfg =
+        '<config>${'<object><metadata key="name" value="Zed"/></object>' * 40}</config>';
+    final bytes = threeMf(objectNames: ['Star'], modelSettings: cfg);
+    const name = 'Metadata/model_settings.config';
+    final hdr = String.fromCharCodes(bytes).indexOf(name) - 30;
+    final dataStart = hdr + 30 + name.length;
+    for (var i = dataStart; i < dataStart + 6; i++) {
+      bytes[i] = 0xFF; // invalid deflate stream
+    }
+    final info = readThreeMf(bytes);
+    expect(info.objectNames, ['Star']);
+  });
+
+  test('mesh buffer is trimmed to its triangles', () {
+    final m = readThreeMfMesh(threeMf());
+    expect(m.triangleCount, 4);
+    expect(m.vertices.length, 36);
+    expect(m.vertices.lengthInBytes, 36 * 4);
+    expect(m.vertices.buffer.lengthInBytes, 36 * 4);
+  });
+
   test('large inline mesh keeps reading correct and bounded', () {
     const n = 20000;
     final b = StringBuffer('<model><resources><object id="1"><mesh><vertices>');

@@ -141,6 +141,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
                     controller: _controller,
                     focusNode: _focus,
                     onChanged: _onChanged,
+                    pickDirectory: pickDirectory,
                   ),
                   _ErrorBar(state: state),
                   SizedBox(
@@ -222,7 +223,9 @@ class _TopBar extends StatelessWidget {
     required this.controller,
     required this.focusNode,
     required this.onChanged,
+    required this.pickDirectory,
   });
+  final DirectoryPicker pickDirectory;
   final AppState state;
   final TextEditingController controller;
   final FocusNode focusNode;
@@ -252,6 +255,14 @@ class _TopBar extends StatelessWidget {
             tooltip: 'Refresh everything',
             icon: const Icon(Icons.refresh),
             onPressed: state.refreshAll,
+          ),
+          IconButton(
+            tooltip: 'Change folder…',
+            icon: const Icon(Icons.folder_open),
+            onPressed: () async {
+              final dir = await pickDirectory();
+              if (dir != null) await state.chooseRoot(dir);
+            },
           ),
         ],
       ),

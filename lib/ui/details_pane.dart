@@ -241,18 +241,38 @@ class _DetailsPaneState extends State<DetailsPane> {
         if (isFolder)
           OutlinedButton(
             key: const ValueKey('action-zip'),
-            onPressed: () => _zip(e.path),
-            child: const Text('Zip'),
+            onPressed: _zipping ? null : () => _zip(e.path),
+            child: _zipping
+                ? const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      ),
+                      SizedBox(width: 8),
+                      Text('Zipping…'),
+                    ],
+                  )
+                : const Text('Zip'),
           ),
       ],
     );
   }
 
+  bool _zipping = false;
+
   Future<void> _zip(String folder) => _guard(() async {
     final dest = await widget.pickDirectory();
     if (dest == null) return;
-    final zip = await widget.actions.zipFolder(folder, dest);
-    _snack('Created $zip');
+    if (mounted) setState(() => _zipping = true);
+    try {
+      final zip = await widget.actions.zipFolder(folder, dest);
+      _snack('Created $zip');
+    } finally {
+      if (mounted) setState(() => _zipping = false);
+    }
   });
 
   // ---- type specific body ------------------------------------------------
@@ -320,6 +340,15 @@ class _DetailsPaneState extends State<DetailsPane> {
     );
   }
 
+  String _projectName(String folder) {
+    var d = p.dirname(folder);
+    while (d != p.dirname(d)) {
+      if (state.roleOf(d) == FolderRole.project) return p.basename(d);
+      d = p.dirname(d);
+    }
+    return p.basename(p.dirname(folder));
+  }
+
   Widget _overrideControls(String folder, FolderRole role) {
     final hasOverride = state.settings.projectOverrides.containsKey(folder);
     Future<void> set(bool? v) async {
@@ -335,6 +364,14 @@ class _DetailsPaneState extends State<DetailsPane> {
             key: const ValueKey('override-not-project'),
             onPressed: () => set(false),
             child: const Text('Not a project'),
+          )
+        else if (role == FolderRole.part)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Text(
+              'Part of ${_projectName(folder)}',
+              key: const ValueKey('part-of-note'),
+            ),
           )
         else
           TextButton(

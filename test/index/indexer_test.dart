@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -330,4 +331,60 @@ void main() {
       expect(db.get('$root/q/secret/b.stl'), isNotNull);
     },
   );
+
+  test('rows appear and changes fire before extraction finishes', () async {
+    await setUpTree({
+      for (var i = 0; i < 90; i++) 'p/files/m$i.stl': binaryStl(unitTetra),
+    });
+    var changeCount = 0;
+    final atStart = <String, bool>{};
+    final changesSeen = <int>[];
+    indexer = Indexer(
+      root: root,
+      db: db,
+      thumbsDir: '${thumbs.path}/thumbs',
+      pdfText: (_) async => '',
+      onExtract: (path, e) {
+        if (e != ExtractEvent.parsed) return;
+        atStart[path] = db.get(path) != null;
+        changesSeen.add(changeCount);
+      },
+    );
+    final sub = indexer.changes.listen((_) => changeCount++);
+    final s = await indexer.scan();
+    await sub.cancel();
+    expect(s.added, 90 + 2); // files + 'p' and 'p/files'
+    expect(atStart, hasLength(90));
+    expect(atStart.values.every((v) => v), isTrue);
+    // The structure phase announced a change before the first batch of
+    // extractions had finished, and each finished batch announced another.
+    expect(changesSeen.last, greaterThanOrEqualTo(2));
+    expect(changeCount, greaterThanOrEqualTo(3));
+    // Every file ends with a thumbnail and a real mtime.
+    final rows = db.descendants(root, kinds: {FileKind.stl});
+    expect(rows.every((e) => e.thumbPath != null && e.mtimeMs > 0), isTrue);
+    expect((await indexer.scan()).changedAnything, isFalse);
+  });
+
+  test('dispose mid-scan stops quietly without touching the db', () async {
+    await setUpTree({
+      for (var i = 0; i < 90; i++) 'p/m$i.stl': binaryStl(unitTetra),
+    });
+    final disposeAt = Completer<void>();
+    indexer = Indexer(
+      root: root,
+      db: db,
+      thumbsDir: '${thumbs.path}/thumbs',
+      pdfText: (_) async => '',
+      onExtract: (path, e) {
+        if (!disposeAt.isCompleted) disposeAt.complete();
+      },
+    );
+    final scan = indexer.scan();
+    await disposeAt.future;
+    indexer.dispose();
+    db.close();
+    await scan; // must complete normally, not throw "database closed"
+    db = IndexDb.memory(root: root);
+  });
 }

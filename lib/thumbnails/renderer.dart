@@ -200,6 +200,7 @@ Uint8List downscaleImage(Uint8List encoded, {int size = 256}) {
   if (decoded == null) {
     throw const FormatException('Cannot decode image');
   }
+  decoded = img.bakeOrientation(decoded);
   var out = decoded;
   if (decoded.width > size || decoded.height > size) {
     out = decoded.width >= decoded.height

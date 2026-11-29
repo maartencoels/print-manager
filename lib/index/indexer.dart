@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
@@ -49,6 +50,7 @@ class ScanStats {
 
 const _textCapBytes = 200 * 1024;
 const _workers = 4;
+const _batchSize = 40;
 
 class _Found {
   _Found(this.path, this.parent, this.isDir, this.size, this.mtimeMs);
@@ -97,6 +99,7 @@ class Indexer {
   Map<String, FolderRole>? _lastRoles;
   final _changes = StreamController<void>.broadcast();
   Future<void> _tail = Future.value();
+  bool _disposed = false;
   final Map<String, Future<ScanStats>> _queued = {};
 
   /// Fires after every scan/refresh/override change that changed the index.
@@ -138,6 +141,7 @@ class Indexer {
     if (existing != null) return existing;
     final f = _tail.then((_) {
       _queued.remove(key);
+      if (_disposed) return Future.value(const ScanStats());
       return job();
     });
     _queued[key] = f;
@@ -205,6 +209,7 @@ class Indexer {
         throw FileSystemException('Root folder not found', root);
       }
       await _walk(root, found, unreadable);
+      if (_disposed) return const ScanStats();
       known = db.fingerprints();
       knownFolders = {
         for (final e in db.descendants(root, kinds: {FileKind.folder})) e.path,
@@ -215,6 +220,7 @@ class Indexer {
         return _removeOnly(folder);
       }
       final direct = await _listDir(folder);
+      if (_disposed) return const ScanStats();
       if (direct == null) return const ScanStats(failed: 1);
       final kids = db.children(folder);
       known = {for (final c in kids) c.path: (c.size, c.mtimeMs)};
@@ -245,6 +251,8 @@ class Indexer {
         }
       }
     }
+
+    if (_disposed) return const ScanStats();
 
     // A path whose kind flipped (file <-> folder) is removed and re-added.
     final replaced = <String>{
@@ -287,17 +295,18 @@ class Indexer {
       }
     }
 
-    // Extraction happens outside the DB transaction (it awaits).
-    final results = await _extractAll([for (final c in changedFiles) c.$1]);
+    if (_disposed) return const ScanStats();
+
     var failed = unreadable.length;
-    for (final r in results) {
-      if (r.failed) failed++;
-    }
     for (final c in changedFiles) {
       c.$2 ? added++ : updated++;
     }
     added += newDirs.length;
 
+    // Phase 1: structure. New folders and new files (without thumbnail or
+    // text) are visible right away. A new file gets a placeholder mtime of 0
+    // so that, if the app quits before its extraction is committed, the next
+    // scan sees a changed fingerprint and extracts it again.
     var foldersChanged = false;
     db.transaction(() {
       for (final top in removeTops) {
@@ -306,24 +315,51 @@ class Indexer {
       for (final d in newDirs) {
         db.upsert(_record(d, FileKind.folder));
       }
-      for (var i = 0; i < changedFiles.length; i++) {
-        final f = changedFiles[i].$1;
-        final r = results[i];
-        db.upsert(
-          _record(f, kindForPath(f.path), text: r.text, thumb: r.thumbPath),
-        );
+      for (final c in changedFiles) {
+        if (c.$2) db.upsert(_record(c.$1, kindForPath(c.$1.path), mtimeMs: 0));
       }
       foldersChanged = _finish(added > 0 || removed > 0 || _lastRoles == null);
     });
+    if (added > 0 || removed > 0 || foldersChanged) _changes.add(null);
 
-    final stats = ScanStats(
+    // Phase 2: extraction in batches, each committed (and announced) on its
+    // own, so thumbnails and text appear progressively.
+    for (var start = 0; start < changedFiles.length; start += _batchSize) {
+      final batch = changedFiles.sublist(
+        start,
+        math.min(start + _batchSize, changedFiles.length),
+      );
+      final results = await _extractAll([for (final c in batch) c.$1]);
+      if (_disposed) {
+        return ScanStats(
+          added: added,
+          updated: updated,
+          removed: removed,
+          failed: failed,
+        );
+      }
+      for (final r in results) {
+        if (r.failed) failed++;
+      }
+      db.transaction(() {
+        for (var i = 0; i < batch.length; i++) {
+          final f = batch[i].$1;
+          final r = results[i];
+          db.upsert(
+            _record(f, kindForPath(f.path), text: r.text, thumb: r.thumbPath),
+          );
+        }
+        _finish(false);
+      });
+      _changes.add(null);
+    }
+
+    return ScanStats(
       added: added,
       updated: updated,
       removed: removed,
       failed: failed,
     );
-    if (stats.changedAnything || foldersChanged) _changes.add(null);
-    return stats;
   }
 
   ScanStats _removeOnly(String folder) {
@@ -344,13 +380,14 @@ class Indexer {
     FileKind kind, {
     String text = '',
     String? thumb,
+    int? mtimeMs,
   }) => EntryRecord(
     path: f.path,
     parent: f.parent,
     name: f.name,
     kind: kind,
     size: f.size,
-    mtimeMs: f.mtimeMs,
+    mtimeMs: mtimeMs ?? f.mtimeMs,
     text: text,
     thumbPath: thumb,
   );
@@ -534,7 +571,12 @@ class Indexer {
   static String _cap(String s) =>
       s.length > _textCapBytes ? s.substring(0, _textCapBytes) : s;
 
-  void dispose() => _changes.close();
+  /// Stops quietly: in-flight and queued jobs return without touching the db
+  /// once their current await completes, so the db may be closed right after.
+  void dispose() {
+    _disposed = true;
+    _changes.close();
+  }
 }
 
 class _FileResult {

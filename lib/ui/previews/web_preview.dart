@@ -17,6 +17,7 @@ class _WebPreview extends StatefulWidget {
 
 class _WebPreviewState extends State<_WebPreview> {
   late final WebViewController _controller = WebViewController()
+    ..setJavaScriptMode(JavaScriptMode.unrestricted)
     ..loadRequest(widget.uri);
 
   @override

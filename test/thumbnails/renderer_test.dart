@@ -164,6 +164,33 @@ void main() {
     expect(out.height, 128);
   });
 
+  test('downscaleImage applies EXIF orientation', () {
+    // image's JPEG encoder does not write EXIF (and its JPEG decoder already
+    // rotates by it; bakeOrientation covers the other formats), so splice in an APP1 segment
+    // (big-endian TIFF, one IFD0 entry: Orientation = 6) after the SOI marker.
+    final plain = img.encodeJpg(img.Image(width: 100, height: 50));
+    final tiff = [
+      ...'Exif\u0000\u0000'.codeUnits,
+      0x4D, 0x4D, 0x00, 0x2A, 0x00, 0x00, 0x00, 0x08, // header, IFD0 at 8
+      0x00, 0x01, // one entry
+      0x01, 0x12, 0x00, 0x03, 0x00, 0x00, 0x00, 0x01, 0x00, 0x06, 0x00, 0x00,
+      0x00, 0x00, 0x00, 0x00, // no next IFD
+    ];
+    final len = tiff.length + 2;
+    final jpg = Uint8List.fromList([
+      ...plain.sublist(0, 2),
+      0xFF,
+      0xE1,
+      len >> 8,
+      len & 0xFF,
+      ...tiff,
+      ...plain.sublist(2),
+    ]);
+    final out = img.decodePng(downscaleImage(jpg))!;
+    expect(out.width, 50);
+    expect(out.height, 100);
+  });
+
   test('downscaleImage does not upscale small images', () {
     final small = img.encodePng(img.Image(width: 100, height: 50));
     final out = img.decodePng(downscaleImage(small))!;

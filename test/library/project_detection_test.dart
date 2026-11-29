@@ -54,9 +54,11 @@ void main() {
     expect(projectOf('/r/corona/Mask Strap PETG.3mf', r), isNull);
   });
 
-  test('generic name under a category is a project; no models is plain', () {
+  test('generic name outside a project is plain; no models is plain', () {
+    // Spec rule 1 wins over the plan: a generic folder never forms a project
+    // on its own, even next to project folders.
     final r = detectRoles(tree);
-    expect(r['/r/Files'], FolderRole.project);
+    expect(r['/r/Files'], FolderRole.plain);
     expect(r['/r/piano/docs'], FolderRole.plain);
     expect(r['/r/piano'], FolderRole.plain);
     expect(r['/r'], FolderRole.category);
@@ -83,7 +85,13 @@ void main() {
       overrides: {'/r/Ender 3 mods/43371439': false},
     );
     expect(r2['/r/Ender 3 mods/43371439'], FolderRole.category);
-    expect(r2['/r/Ender 3 mods/43371439/files'], FolderRole.project);
+    expect(r2['/r/Ender 3 mods/43371439/files'], FolderRole.plain);
+    expect(r2['/r/Ender 3 mods/43371439/images'], FolderRole.plain);
+  });
+
+  test('explicit override makes a generic folder a project', () {
+    final r = detectRoles(tree, overrides: {'/r/Files': true});
+    expect(r['/r/Files'], FolderRole.project);
   });
 
   test('projectOf', () {

@@ -42,12 +42,19 @@ Map<String, FolderRole> detectRoles(
       return;
     }
     final hasCarryingChild = n.children.any((c) => carries[c]!);
+    // A generic folder never becomes a project by detection (spec rule 1),
+    // only by an explicit override; outside a project it is plain.
+    final generic = _isGeneric(n);
     final detectedProject =
-        carries[n]! && !n.children.any((c) => !_isGeneric(c) && carries[c]!);
+        !generic &&
+        carries[n]! &&
+        !n.children.any((c) => !_isGeneric(c) && carries[c]!);
     final isProject = overrides[n.path] ?? detectedProject;
     roles[n.path] = isProject
         ? FolderRole.project
-        : (hasCarryingChild ? FolderRole.category : FolderRole.plain);
+        : (hasCarryingChild && !generic
+              ? FolderRole.category
+              : FolderRole.plain);
     for (final c in n.children) {
       assign(c, isProject);
     }

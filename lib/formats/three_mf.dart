@@ -115,17 +115,23 @@ ThreeMfInfo readThreeMf(Uint8List bytes) {
     final name = _attrs(m[1]!)['name'];
     if (name != null && name.isNotEmpty) names.add(_decode(name));
   }
-  final settings = _file(archive, 'Metadata/model_settings.config');
-  if (settings != null) {
-    for (final m in _metadataTagRe.allMatches(_text(settings))) {
-      final a = _attrs(m[1]!);
-      final key = a['key'];
-      final value = a['value'];
-      if ((key == 'name' || key == 'plater_name') && value != null) {
-        final v = _decode(value).trim();
-        if (v.isNotEmpty) names.add(v);
+  // Extra (Bambu) names are optional: a corrupt settings entry only drops
+  // them.
+  try {
+    final settings = _file(archive, 'Metadata/model_settings.config');
+    if (settings != null) {
+      for (final m in _metadataTagRe.allMatches(_text(settings))) {
+        final a = _attrs(m[1]!);
+        final key = a['key'];
+        final value = a['value'];
+        if ((key == 'name' || key == 'plater_name') && value != null) {
+          final v = _decode(value).trim();
+          if (v.isNotEmpty) names.add(v);
+        }
       }
     }
+  } catch (_) {
+    // keep the names found in the main model
   }
 
   return ThreeMfInfo(
@@ -411,7 +417,5 @@ Mesh readThreeMfMesh(Uint8List bytes) {
       );
     }
   }
-  return Mesh(
-    Float32List.sublistView(out.data, 0, out.length - out.length % 9),
-  );
+  return Mesh(out.data.sublist(0, out.length - out.length % 9)); // trimmed
 }

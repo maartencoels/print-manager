@@ -48,7 +48,9 @@ Mesh _parseAscii(Uint8List b) {
     }
     if (start == i) throw const FormatException('Truncated ASCII STL');
     final v = double.tryParse(String.fromCharCodes(b, start, i));
-    if (v == null) throw const FormatException('Invalid number in ASCII STL');
+    if (v == null || !v.isFinite) {
+      throw const FormatException('Invalid number in ASCII STL');
+    }
     return v;
   }
 
@@ -76,5 +78,5 @@ Mesh _parseAscii(Uint8List b) {
   }
   final triangles = len ~/ 9;
   if (triangles == 0) throw const FormatException('No triangles found in STL');
-  return Mesh(Float32List.sublistView(out, 0, triangles * 9));
+  return Mesh(out.sublist(0, triangles * 9)); // trimmed copy
 }

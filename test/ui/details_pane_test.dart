@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -20,6 +21,7 @@ class FakeActions implements FileActions {
   final calls = <String>[];
   Object? error;
   String zipResult = '/dest/Proj.zip';
+  Completer<void>? zipGate;
   @override
   Future<void> open(String path) async {
     calls.add('open:$path');
@@ -31,6 +33,7 @@ class FakeActions implements FileActions {
   @override
   Future<String> zipFolder(String folder, String destDir) async {
     calls.add('zip:$folder:$destDir');
+    await zipGate?.future;
     if (error != null) throw error!;
     return zipResult;
   }
@@ -135,7 +138,7 @@ void main() {
     }
     db.setRoles({
       '$root/Proj': FolderRole.project,
-      '$root/Proj/files': FolderRole.plain,
+      '$root/Proj/files': FolderRole.part,
       '$root/NoReadme': FolderRole.project,
       '$root/Cat': FolderRole.category,
     });
@@ -298,6 +301,32 @@ void main() {
     await t.pump();
     expect(find.text('disk full'), findsOneWidget);
     expect(t.takeException(), isNull);
+  });
+
+  testWidgets('zip shows a Zipping state and disables the button', (t) async {
+    await pumpPane(t, 'Proj');
+    picked = '/dest';
+    actions.zipGate = Completer<void>();
+    await t.tap(find.text('Zip'));
+    await t.pump();
+    expect(find.text('Zipping…'), findsOneWidget);
+    final btn = t.widget<OutlinedButton>(
+      find.byKey(const ValueKey('action-zip')),
+    );
+    expect(btn.onPressed, isNull);
+    actions.zipGate!.complete();
+    await t.pump();
+    await t.pump();
+    expect(find.text('Zipping…'), findsNothing);
+    expect(find.text('Created /dest/Proj.zip'), findsOneWidget);
+  });
+
+  testWidgets('part folder shows a note instead of Treat as project', (
+    t,
+  ) async {
+    await pumpPane(t, 'Proj/files');
+    expect(find.text('Treat as project'), findsNothing);
+    expect(find.text('Part of Proj'), findsOneWidget);
   });
 
   testWidgets('open error shows snackbar', (t) async {

@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:archive/archive_io.dart';
 import 'package:path/path.dart' as p;
@@ -53,41 +54,46 @@ class FileActions {
     for (var n = 2; await _exists(zipPath); n++) {
       zipPath = p.join(destDir, '$name $n.zip');
     }
-    final encoder = ZipFileEncoder()..create(zipPath);
-    try {
-      await _addDir(encoder, Directory(folder), parent);
-    } catch (_) {
-      try {
-        await encoder.close();
-        await File(zipPath).delete();
-      } catch (_) {
-        // Keep the original error.
-      }
-      rethrow;
-    }
-    await encoder.close();
+    // Deflating is CPU-bound; keep it off the UI isolate (paths only).
+    await Isolate.run(() => _zipToFile(folder, parent, zipPath));
     return zipPath;
   }
 
   Future<bool> _exists(String path) async =>
       await FileSystemEntity.type(path, followLinks: false) !=
       FileSystemEntityType.notFound;
+}
 
-  Future<void> _addDir(
-    ZipFileEncoder encoder,
-    Directory dir,
-    String parent,
-  ) async {
-    final entries = await dir.list(followLinks: false).toList()
-      ..sort((a, b) => a.path.compareTo(b.path));
-    for (final e in entries) {
-      if (p.basename(e.path).startsWith('.')) continue;
-      if (e is Link) continue;
-      if (e is Directory) {
-        await _addDir(encoder, e, parent);
-      } else if (e is File) {
-        await encoder.addFile(e, p.relative(e.path, from: parent));
-      }
+Future<void> _zipToFile(String folder, String parent, String zipPath) async {
+  final encoder = ZipFileEncoder()..create(zipPath);
+  try {
+    await _addDir(encoder, Directory(folder), parent);
+  } catch (_) {
+    try {
+      await encoder.close();
+      await File(zipPath).delete();
+    } catch (_) {
+      // Keep the original error.
+    }
+    rethrow;
+  }
+  await encoder.close();
+}
+
+Future<void> _addDir(
+  ZipFileEncoder encoder,
+  Directory dir,
+  String parent,
+) async {
+  final entries = await dir.list(followLinks: false).toList()
+    ..sort((a, b) => a.path.compareTo(b.path));
+  for (final e in entries) {
+    if (p.basename(e.path).startsWith('.')) continue;
+    if (e is Link) continue;
+    if (e is Directory) {
+      await _addDir(encoder, e, parent);
+    } else if (e is File) {
+      await encoder.addFile(e, p.relative(e.path, from: parent));
     }
   }
 }

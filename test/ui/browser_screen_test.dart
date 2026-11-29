@@ -12,6 +12,8 @@ import 'package:print_browser/index/records.dart';
 import 'package:print_browser/library/project_detection.dart';
 import 'package:print_browser/ui/browser_screen.dart';
 
+import '../fixtures/fixtures.dart';
+
 class FakeIndexer implements Indexer {
   Object? scanError;
   final calls = <String>[];
@@ -272,4 +274,69 @@ void main() {
     expect(cache.listSync().map((e) => e.path.split('/').last), ['thumbs']);
     expect(File('${cache.path}/thumbs/a.png').existsSync(), isTrue);
   });
+
+  testWidgets('Change folder button picks another root', (t) async {
+    t.view.physicalSize = const Size(1600, 1000);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    final s = AppState(
+      settings: Settings(),
+      settingsFile: File('${tmp.path}/s6.json'),
+      openIndex: (root, {previousRoot}) =>
+          (db: IndexDb.memory(root: root), indexer: FakeIndexer()),
+    );
+    await t.runAsync(() => s.chooseRoot('/r'));
+    await t.pumpWidget(
+      MaterialApp(
+        home: BrowserScreen(state: s, pickDirectory: () async => '/r2'),
+      ),
+    );
+    await t.pump();
+    await t.runAsync(() async {
+      await t.tap(find.byTooltip('Change folder…'));
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+    });
+    await t.pump();
+    expect(s.root, '/r2');
+    expect(s.settings.rootPath, '/r2');
+    await t.pumpWidget(const SizedBox());
+    s.dispose();
+  });
+
+  test(
+    'changing root during a scan does not surface a closed-db error',
+    () async {
+      final a = await makeTree({
+        for (var i = 0; i < 90; i++) 'p/m$i.stl': binaryStl(unitTetra),
+      });
+      final b = await makeTree({'q/x.stl': binaryStl(unitTetra)});
+      final thumbs = Directory('${tmp.path}/thumbs');
+      final s = AppState(
+        settings: Settings(rootPath: a.path),
+        settingsFile: File('${tmp.path}/s5.json'),
+        openIndex: (root, {previousRoot}) {
+          final d = IndexDb.memory(root: root);
+          return (
+            db: d,
+            indexer: Indexer(
+              root: root,
+              db: d,
+              thumbsDir: thumbs.path,
+              pdfText: (_) async => '',
+            ),
+          );
+        },
+      );
+      await s.start(); // scan of `a` runs in the background
+      await s.chooseRoot(b.path);
+      while (s.indexing) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      expect(s.lastError, isNull);
+      expect(s.root, b.path);
+      s.dispose();
+      await a.delete(recursive: true);
+      await b.delete(recursive: true);
+    },
+  );
 }
