@@ -205,8 +205,11 @@ void main() {
     await pumpScreen(t);
     state.openFolder('/r/Cat');
     await t.pump();
-    expect(find.text('5 files'), findsOneWidget);
     final card = find.byKey(const ValueKey('card:/r/Cat/Proj'));
+    expect(
+      find.descendant(of: card, matching: find.text('5 files')),
+      findsOneWidget,
+    );
     expect(
       find.descendant(of: card, matching: find.byType(Image)),
       findsOneWidget,

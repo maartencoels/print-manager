@@ -150,11 +150,11 @@ void main() {
         : null;
   });
 
-  Future<void> pumpPane(WidgetTester t, String rel) async {
+  Future<void> pumpPane(WidgetTester t, String? rel) async {
     t.view.physicalSize = const Size(400, 1400);
     t.view.devicePixelRatio = 1;
     addTearDown(t.view.reset);
-    state.select('$root/$rel');
+    if (rel != null) state.select('$root/$rel');
     await t.pumpWidget(
       MaterialApp(
         home: Scaffold(
@@ -178,6 +178,30 @@ void main() {
       await t.pump();
     }
   }
+
+  Future<void> pumpPaneNoSelection(WidgetTester t) => pumpPane(t, null);
+
+  testWidgets('no selection shows the open folder', (t) async {
+    state.openFolder('$root/Proj');
+    await pumpPaneNoSelection(t);
+    expect(find.text('Proj'), findsOneWidget);
+    expect(find.byKey(const ValueKey('override-not-project')), findsOneWidget);
+    expect(find.text('Model files'), findsOneWidget);
+  });
+
+  testWidgets('root with no selection hides override controls', (t) async {
+    db.upsert(rec(root, FileKind.folder));
+    await pumpPaneNoSelection(t);
+    expect(find.byKey(const ValueKey('details-list')), findsOneWidget);
+    expect(find.byKey(const ValueKey('override-treat-project')), findsNothing);
+    expect(find.byKey(const ValueKey('override-not-project')), findsNothing);
+  });
+
+  testWidgets('open folder missing from index shows placeholder', (t) async {
+    state.currentFolder = '$root/gone';
+    await pumpPaneNoSelection(t);
+    expect(find.text('Select a file or folder'), findsOneWidget);
+  });
 
   testWidgets('STL shows name, size and actions, no Zip', (t) async {
     await pumpPane(t, 'loose.stl');

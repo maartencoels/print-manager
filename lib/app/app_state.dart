@@ -218,6 +218,9 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  /// What the details pane shows: the selection, else the open folder.
+  String? get detailsPath => selectedPath ?? currentFolder;
+
   void select(String? path) {
     selectedPath = path;
     notifyListeners();

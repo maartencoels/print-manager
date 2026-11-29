@@ -61,7 +61,7 @@ class _DetailsPaneState extends State<DetailsPane> {
     return ListenableBuilder(
       listenable: Listenable.merge([state, widget.server]),
       builder: (context, _) {
-        final path = state.selectedPath;
+        final path = state.detailsPath;
         final entry = path == null ? null : state.db?.get(path);
         if (entry == null) {
           return const Center(child: Text('Select a file or folder'));
@@ -240,7 +240,7 @@ class _DetailsPaneState extends State<DetailsPane> {
     final role = state.roleOf(e.path);
     return [
       const SizedBox(height: 8),
-      _overrideControls(e.path, role),
+      if (e.path != state.root) _overrideControls(e.path, role),
       if (role == FolderRole.project) ..._projectBody(e),
     ];
   }
