@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math';
 
 import 'package:path/path.dart' as p;
 
@@ -160,6 +161,7 @@ class FileOperations {
         if (move && sameFolder) continue; // onto current parent: no-op
 
         String targetName;
+        String? replaceOld;
         final existing = taken[name.toLowerCase()];
         if (sameFolder) {
           // Copy into the item's own folder: Finder-style "copy" names.
@@ -190,11 +192,17 @@ class FileOperations {
                 'Can’t replace an item with its own contents',
               );
             }
-            await trash([old]);
-            res.trashed.add(old);
-            res.touched.add(dest);
-            taken.remove(existing.toLowerCase());
             targetName = name;
+            if (copies(src)) {
+              // Copy first (to a temp name); trash the old item only once the
+              // new one is complete.
+              replaceOld = old;
+            } else {
+              await trash([old]);
+              res.trashed.add(old);
+              res.touched.add(dest);
+              taken.remove(existing.toLowerCase());
+            }
           } else {
             var n = 2;
             do {
@@ -205,9 +213,12 @@ class FileOperations {
 
         final target = p.join(dest, targetName);
         if (copies(src)) {
+          final tmp = replaceOld == null
+              ? target
+              : p.join(dest, '.pb-tmp-${_rand()}');
           await _copyItem(
             src,
-            target,
+            tmp,
             () {
               if (cancel?.cancelled ?? false) throw _Cancelled();
             },
@@ -216,6 +227,18 @@ class FileOperations {
               onProgress?.call(OpProgress(done, total, path));
             },
           );
+          if (replaceOld != null) {
+            try {
+              await trash([replaceOld]);
+            } catch (_) {
+              await _removeQuietly(tmp);
+              rethrow;
+            }
+            res.trashed.add(replaceOld);
+            res.touched.add(dest);
+            taken.remove(replaceOld.split('/').last.toLowerCase());
+            await _moveItem(tmp, target);
+          }
           res.created.add(target);
         } else {
           await _moveItem(src, target);
@@ -226,9 +249,11 @@ class FileOperations {
         res.touched.add(dest);
       } on _Cancelled {
         break;
-      } on FileSystemException catch (e) {
+      } catch (e) {
         res.errors.add((
-          path: e.path?.isNotEmpty == true ? e.path! : src,
+          path: e is FileSystemException && e.path?.isNotEmpty == true
+              ? e.path!
+              : src,
           message: _msg(e),
         ));
       }
@@ -236,7 +261,24 @@ class FileOperations {
     return res;
   }
 
-  Future<void> _moveItem(String src, String target) async {
+  static final _random = Random();
+  String _rand() => _random.nextInt(1 << 32).toRadixString(36);
+
+  static bool _exists(String path) =>
+      FileSystemEntity.typeSync(path, followLinks: false) !=
+      FileSystemEntityType.notFound;
+
+  Future<void> _moveItem(
+    String src,
+    String target, {
+    bool checkTarget = true,
+  }) async {
+    if (checkTarget && _exists(target)) {
+      throw FileSystemException(
+        '“${p.basename(target)}” already exists',
+        target,
+      );
+    }
     final type = FileSystemEntity.typeSync(src, followLinks: false);
     switch (type) {
       case FileSystemEntityType.directory:
@@ -274,6 +316,13 @@ class FileOperations {
     void Function() checkCancel,
     void Function(String) onFile,
   ) async {
+    // Never touch (or clean up) a target that already exists.
+    if (_exists(target)) {
+      throw FileSystemException(
+        '“${p.basename(target)}” already exists',
+        target,
+      );
+    }
     try {
       checkCancel();
       await _copyEntity(src, target, checkCancel, onFile);
@@ -329,16 +378,20 @@ class FileOperations {
     final res = OpResult();
     final src = p.normalize(path);
     void fail(String m) => res.errors.add((path: src, message: m));
-    final invalid = validateNewName(newName);
+    final name = newName.trim();
+    final invalid = validateNewName(name);
     if (invalid != null) {
       fail(invalid);
       return res;
     }
-    if (!_inRoot(src) || p.equals(src, root)) {
+    if (p.equals(src, root)) {
       fail('The root folder can’t be renamed');
       return res;
     }
-    final name = newName.trim();
+    if (!_inRoot(src)) {
+      fail('Items outside the root folder can’t be renamed');
+      return res;
+    }
     final oldName = p.basename(src);
     if (name == oldName) return res;
     final parent = p.dirname(src);
@@ -352,10 +405,14 @@ class FileOperations {
         return res;
       }
       final target = p.join(parent, name);
-      await _moveItem(src, target);
+      await _moveItem(
+        src,
+        target,
+        checkTarget: name.toLowerCase() != oldName.toLowerCase(),
+      );
       res.moved[src] = target;
       res.touched.add(parent);
-    } on FileSystemException catch (e) {
+    } catch (e) {
       fail(_msg(e));
     }
     return res;

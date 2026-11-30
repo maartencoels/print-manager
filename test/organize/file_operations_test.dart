@@ -281,7 +281,9 @@ void main() {
   group('move', () {
     test('inside root renames (inode unchanged)', () async {
       await setUpTree({'a.stl': 'A', 'd/x': '1', 'dest/': ''});
-      final inode = File('$r/a.stl').statSync();
+      String ino(String path) =>
+          Process.runSync('stat', ['-f', '%i', path]).stdout.toString().trim();
+      final inode = ino('$r/a.stl');
       final res = await ops.move(
         ['$r/a.stl', '$r/d'],
         '$r/dest',
@@ -291,7 +293,7 @@ void main() {
       expect(exists('a.stl'), isFalse);
       expect(read('dest/a.stl'), 'A');
       expect(read('dest/d/x'), '1');
-      expect(File('$r/dest/a.stl').statSync().modified, inode.modified);
+      expect(ino('$r/dest/a.stl'), inode);
       expect(res.moved, {'$r/a.stl': '$r/dest/a.stl', '$r/d': '$r/dest/d'});
       expect(res.touched, {r, '$r/dest'});
     });
@@ -367,6 +369,89 @@ void main() {
       await setUpTree({'dest/': ''});
       final res = await ops.move([r], '$r/dest', onClash: noClash);
       expect(res.errors.length, 1);
+    });
+  });
+
+  group('error handling and safe replace', () {
+    test(
+      'non-filesystem trasher error is recorded, next item continues',
+      () async {
+        await setUpTree({'a': 'new', 'b': 'B', 'dest/a': 'old'});
+        final bad = FileOperations(
+          root: r,
+          trash: (_) async => throw StateError('boom'),
+        );
+        final res = await bad.copy(
+          ['$r/a', '$r/b'],
+          '$r/dest',
+          onClash: always(ClashAction.replace),
+        );
+        expect(res.errors.length, 1);
+        expect(read('dest/a'), 'old');
+        expect(read('dest/b'), 'B');
+        expect(res.created, ['$r/dest/b']);
+        expect(
+          Directory('$r/dest').listSync().map((e) => e.path.split('/').last),
+          isNot(contains(startsWith('.pb-tmp'))),
+        );
+      },
+    );
+
+    test(
+      'replace whose copy fails leaves old item and skips the trasher',
+      () async {
+        await setUpTree({
+          'bad/ok': '1',
+          'bad/secret': '2',
+          'dest/bad/old': 'O',
+        });
+        await Process.run('chmod', ['000', '$r/bad/secret']);
+        final res = await ops.copy(
+          ['$r/bad'],
+          '$r/dest',
+          onClash: always(ClashAction.replace),
+        );
+        expect(res.errors.length, 1);
+        expect(trashCalls, isEmpty);
+        expect(read('dest/bad/old'), 'O');
+        expect(Directory('$r/dest').listSync().length, 1);
+      },
+    );
+
+    test('successful copy replace trashes old after copying', () async {
+      await setUpTree({'d/x': 'new', 'dest/d/y': 'old'});
+      final res = await ops.copy(
+        ['$r/d'],
+        '$r/dest',
+        onClash: always(ClashAction.replace),
+      );
+      expect(res.ok, isTrue);
+      expect(read('dest/d/x'), 'new');
+      expect(exists('dest/d/y'), isFalse);
+      expect(res.trashed, ['$r/dest/d']);
+      expect(Directory('$r/dest').listSync().length, 1);
+    });
+
+    test('move with replace trashes old then renames', () async {
+      await setUpTree({'a': 'new', 'dest/a': 'old'});
+      final res = await ops.move(
+        ['$r/a'],
+        '$r/dest',
+        onClash: always(ClashAction.replace),
+      );
+      expect(res.ok, isTrue); // replace trashed old, then moved
+      expect(read('dest/a'), 'new');
+    });
+
+    test('rename rejects trimmed hidden name and outside-root path', () async {
+      await setUpTree({'a': '1'});
+      expect((await ops.rename('$r/a', ' .x')).ok, isFalse);
+      final other = await Directory.systemTemp.createTemp('pb_other');
+      addTearDown(() => other.delete(recursive: true));
+      File('${other.path}/o').writeAsStringSync('o');
+      final res = await ops.rename('${other.path}/o', 'z');
+      expect(res.errors.single.message, startsWith('Items outside'));
+      expect(File('${other.path}/o').existsSync(), isTrue);
     });
   });
 
