@@ -45,7 +45,7 @@ class DragSource extends StatelessWidget {
     final paths = !alone && state.isSelected(path)
         ? state.selection.toList()
         : [path];
-    return LongPressDraggable<DragPayload>(
+    return Draggable<DragPayload>(
       maxSimultaneousDrags: enabled ? 1 : 0,
       data: DragPayload(paths),
       dragAnchorStrategy: pointerDragAnchorStrategy,

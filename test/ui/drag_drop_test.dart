@@ -105,7 +105,6 @@ void main() {
     Duration hold = Duration.zero,
   }) async {
     final g = await t.startGesture(t.getCenter(from));
-    await t.pump(const Duration(milliseconds: 600));
     final end = t.getCenter(to);
     await g.moveTo((t.getCenter(from) + end) / 2);
     await t.pump();
@@ -128,6 +127,11 @@ void main() {
       await t.pump();
     }
   }
+
+  /// A folder card's double-tap recognizer leaves a short timer after a
+  /// pointer down; let it expire before the test ends.
+  Future<void> flushTapTimers(WidgetTester t) =>
+      t.pump(const Duration(milliseconds: 100));
 
   Finder card(String rel) => find.byKey(ValueKey('card:$r/$rel'));
   Finder row(String rel) => find.byKey(ValueKey('tree:$r/$rel'));
@@ -185,8 +189,7 @@ void main() {
   Future<TestGesture> hover(WidgetTester t, Finder from, Finder to) async {
     final start = t.getCenter(from);
     final g = await t.startGesture(start);
-    await t.pump(const Duration(milliseconds: 600));
-    await g.moveTo(start + const Offset(1, 1));
+    await g.moveTo(start + const Offset(24, 0));
     await g.moveTo(t.getCenter(to));
     await t.pump();
     return g;
@@ -240,6 +243,7 @@ void main() {
     await g.up();
     await settle(t);
     expect(Directory('$r/Other/Inner').existsSync(), isTrue);
+    await flushTapTimers(t);
   });
 
   testWidgets('the current parent is not highlighted', (t) async {
@@ -255,6 +259,7 @@ void main() {
     final g2 = await hover(t, card('Other/Inner'), row('Sub'));
     expect(highlights(t), findsOneWidget);
     await g2.cancel();
+    await flushTapTimers(t);
   });
 
   testWidgets('a search result drops onto a tree row', (t) async {
@@ -281,8 +286,7 @@ void main() {
     await boot(t);
     expect(row('Other/Inner'), findsNothing);
     final g = await t.startGesture(t.getCenter(card('a.stl')));
-    await t.pump(const Duration(milliseconds: 600));
-    await g.moveTo(t.getCenter(card('a.stl')) + const Offset(1, 1));
+    await g.moveTo(t.getCenter(card('a.stl')) + const Offset(24, 0));
     await g.moveTo(t.getCenter(row('Other')));
     await t.pump();
     await t.pump(const Duration(seconds: 1));
@@ -295,8 +299,7 @@ void main() {
   testWidgets('leaving a tree row cancels the expand timer', (t) async {
     await boot(t);
     final g = await t.startGesture(t.getCenter(card('a.stl')));
-    await t.pump(const Duration(milliseconds: 600));
-    await g.moveTo(t.getCenter(card('a.stl')) + const Offset(1, 1));
+    await g.moveTo(t.getCenter(card('a.stl')) + const Offset(24, 0));
     await g.moveTo(t.getCenter(row('Other')));
     await t.pump(const Duration(milliseconds: 500));
     await g.moveTo(t.getCenter(card('b.stl')));
