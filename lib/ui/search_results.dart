@@ -8,6 +8,7 @@ import '../library/project_detection.dart';
 import '../platform/file_actions.dart';
 import 'entry_grid.dart';
 import 'organize/context_menu.dart';
+import 'organize/drag_payload.dart';
 
 const _maxMatchedLines = 3;
 
@@ -68,7 +69,7 @@ class _ResultRow extends StatelessWidget {
         ? fileCountLabel(state.fileCount(entry.path))
         : (rel == '.' ? null : rel);
 
-    return GestureDetector(
+    final row = GestureDetector(
       key: ValueKey('result:${entry.path}'),
       behavior: HitTestBehavior.opaque,
       onTap: () => selectWithModifiers(state, entry.path, [
@@ -145,6 +146,34 @@ class _ResultRow extends StatelessWidget {
           ),
         ),
       ),
+    );
+    return DragSource(
+      state: state,
+      path: entry.path,
+      feedback: SizedBox(
+        width: 240,
+        height: 72,
+        child: Card(
+          child: Row(
+            children: [
+              SizedBox(
+                width: 64,
+                height: 64,
+                child: EntryThumbnail(entry: entry, role: role, iconSize: 32),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  entry.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+      child: row,
     );
   }
 }

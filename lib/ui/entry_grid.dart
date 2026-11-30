@@ -9,6 +9,7 @@ import '../index/records.dart';
 import '../library/project_detection.dart';
 import '../platform/file_actions.dart';
 import 'organize/context_menu.dart';
+import 'organize/drag_payload.dart';
 import 'organize/rename_field.dart';
 
 IconData iconForKind(FileKind k) => switch (k) {
@@ -195,7 +196,9 @@ class _Card extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final isFolder = entry.kind == FileKind.folder;
     final selected = state.isSelected(entry.path);
-    return GestureDetector(
+    final role = isFolder ? state.roleOf(entry.path) : FolderRole.plain;
+    final dropTarget = isFolder && !state.includeSubfolders;
+    Widget card(bool highlighted) => GestureDetector(
       key: ValueKey('card:${entry.path}'),
       onTap: () => selectWithModifiers(state, entry.path, [
         for (final e in state.gridEntries) e.path,
@@ -211,6 +214,7 @@ class _Card extends StatelessWidget {
       ),
       child: Card(
         clipBehavior: Clip.antiAlias,
+        color: highlighted ? scheme.primaryContainer : null,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(8),
           side: BorderSide(
@@ -222,10 +226,7 @@ class _Card extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Expanded(
-              child: EntryThumbnail(
-                entry: entry,
-                role: isFolder ? state.roleOf(entry.path) : FolderRole.plain,
-              ),
+              child: EntryThumbnail(entry: entry, role: role),
             ),
             Padding(
               padding: const EdgeInsets.all(8),
@@ -258,5 +259,41 @@ class _Card extends StatelessWidget {
         ),
       ),
     );
+    final feedback = SizedBox(
+      width: 120,
+      height: 90,
+      child: Card(
+        clipBehavior: Clip.antiAlias,
+        child: Column(
+          children: [
+            Expanded(
+              child: EntryThumbnail(entry: entry, role: role, iconSize: 32),
+            ),
+            Padding(
+              padding: const EdgeInsets.all(4),
+              child: Text(
+                entry.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    final draggable = DragSource(
+      state: state,
+      path: entry.path,
+      feedback: feedback,
+      enabled: state.renamingPath != entry.path,
+      child: dropTarget
+          ? FolderDropTarget(
+              state: state,
+              path: entry.path,
+              builder: (_, highlighted) => card(highlighted),
+            )
+          : card(false),
+    );
+    return draggable;
   }
 }

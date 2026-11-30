@@ -6,6 +6,7 @@ import '../index/records.dart';
 import '../library/project_detection.dart';
 import '../platform/file_actions.dart';
 import 'organize/context_menu.dart';
+import 'organize/drag_payload.dart';
 
 /// Expandable tree of the root's folders. Children are read lazily from the
 /// index when a node is expanded.
@@ -92,6 +93,8 @@ class _FolderTreeState extends State<FolderTree> {
             final open = _expanded.contains(f.path);
             return _TreeRow(
               key: ValueKey('tree:${f.path}'),
+              state: widget.state,
+              path: f.path,
               name: f.name,
               depth: r.depth,
               role: widget.state.roleOf(f.path),
@@ -143,9 +146,11 @@ extension on _FolderTreeState {
   }
 }
 
-class _TreeRow extends StatelessWidget {
+class _TreeRow extends StatefulWidget {
   const _TreeRow({
     super.key,
+    required this.state,
+    required this.path,
     required this.name,
     required this.depth,
     required this.role,
@@ -157,7 +162,8 @@ class _TreeRow extends StatelessWidget {
     required this.onSecondaryTap,
   });
 
-  final String name;
+  final AppState state;
+  final String path, name;
   final int depth;
   final FolderRole role;
   final bool expandable, expanded, selected;
@@ -165,24 +171,66 @@ class _TreeRow extends StatelessWidget {
   final void Function(Offset) onSecondaryTap;
 
   @override
+  State<_TreeRow> createState() => _TreeRowState();
+}
+
+class _TreeRowState extends State<_TreeRow> {
+  final _hover = HoverTimer();
+
+  @override
+  void dispose() {
+    _hover.cancel();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final w = widget;
     final scheme = Theme.of(context).colorScheme;
+    return DragSource(
+      state: w.state,
+      path: w.path,
+      alone: true,
+      feedback: Card(
+        child: Padding(padding: const EdgeInsets.all(8), child: Text(w.name)),
+      ),
+      child: FolderDropTarget(
+        state: w.state,
+        path: w.path,
+        onHover: () {
+          if (w.expandable && !w.expanded) {
+            _hover.arm(const Duration(seconds: 1), () {
+              if (mounted && !widget.expanded) widget.onToggle();
+            });
+          }
+        },
+        onLeave: _hover.cancel,
+        builder: (context, highlighted) => _row(context, scheme, highlighted),
+      ),
+    );
+  }
+
+  Widget _row(BuildContext context, ColorScheme scheme, bool highlighted) {
+    final w = widget;
+    final role = w.role, name = w.name, depth = w.depth;
     return InkWell(
-      onTap: onTap,
-      onSecondaryTapUp: (d) => onSecondaryTap(d.globalPosition),
+      onTap: w.onTap,
+      onSecondaryTapUp: (d) => w.onSecondaryTap(d.globalPosition),
       child: Container(
-        color: selected ? scheme.secondaryContainer : null,
+        color: highlighted
+            ? scheme.primaryContainer
+            : (w.selected ? scheme.secondaryContainer : null),
         padding: EdgeInsets.only(left: 4.0 + depth * 16, right: 8),
         height: 30,
         child: Row(
           children: [
             SizedBox(
               width: 24,
-              child: expandable
+              child: w.expandable
                   ? GestureDetector(
-                      onTap: onToggle,
+                      onTap: w.onToggle,
                       child: Icon(
-                        expanded ? Icons.expand_more : Icons.chevron_right,
+                        w.expanded ? Icons.expand_more : Icons.chevron_right,
                         size: 18,
                       ),
                     )
