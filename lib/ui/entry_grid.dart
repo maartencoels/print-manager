@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../app/app_state.dart';
@@ -15,6 +16,19 @@ IconData iconForKind(FileKind k) => switch (k) {
   FileKind.text || FileKind.markdown => Icons.description,
   FileKind.other => Icons.insert_drive_file,
 };
+
+/// Applies a click on [path] to the selection according to the held modifiers:
+/// plain replaces, Cmd toggles, Shift extends from the anchor over [visible].
+void selectWithModifiers(AppState state, String path, List<String> visible) {
+  final kb = HardwareKeyboard.instance;
+  if (kb.isMetaPressed) {
+    state.toggleSelect(path);
+  } else if (kb.isShiftPressed) {
+    state.selectRange(path, visible);
+  } else {
+    state.select(path);
+  }
+}
 
 String fileCountLabel(int n) => n == 1 ? '1 file' : '$n files';
 
@@ -37,18 +51,22 @@ class EntryGrid extends StatelessWidget {
             Expanded(
               child: entries.isEmpty
                   ? const Center(child: Text('Nothing here'))
-                  : GridView.builder(
-                      padding: const EdgeInsets.all(12),
-                      gridDelegate:
-                          const SliverGridDelegateWithMaxCrossAxisExtent(
-                            maxCrossAxisExtent: 180,
-                            mainAxisExtent: 200,
-                            crossAxisSpacing: 12,
-                            mainAxisSpacing: 12,
-                          ),
-                      itemCount: entries.length,
-                      itemBuilder: (context, i) =>
-                          _Card(state: state, entry: entries[i]),
+                  : GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: state.clearSelection,
+                      child: GridView.builder(
+                        padding: const EdgeInsets.all(12),
+                        gridDelegate:
+                            const SliverGridDelegateWithMaxCrossAxisExtent(
+                              maxCrossAxisExtent: 180,
+                              mainAxisExtent: 200,
+                              crossAxisSpacing: 12,
+                              mainAxisSpacing: 12,
+                            ),
+                        itemCount: entries.length,
+                        itemBuilder: (context, i) =>
+                            _Card(state: state, entry: entries[i]),
+                      ),
                     ),
             ),
           ],
@@ -151,10 +169,12 @@ class _Card extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final isFolder = entry.kind == FileKind.folder;
-    final selected = state.selectedPath == entry.path;
+    final selected = state.selection.contains(entry.path);
     return GestureDetector(
       key: ValueKey('card:${entry.path}'),
-      onTap: () => state.select(entry.path),
+      onTap: () => selectWithModifiers(state, entry.path, [
+        for (final e in state.gridEntries) e.path,
+      ]),
       onDoubleTap: isFolder ? () => state.openFolder(entry.path) : null,
       child: Card(
         clipBehavior: Clip.antiAlias,

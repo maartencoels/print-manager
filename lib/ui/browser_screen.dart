@@ -159,6 +159,15 @@ class _BrowserScreenState extends State<BrowserScreen> {
           bindings: {
             const SingleActivator(LogicalKeyboardKey.keyF, meta: true):
                 _focus.requestFocus,
+            const SingleActivator(LogicalKeyboardKey.keyA, meta: true): () {
+              if (_focus.hasFocus) return;
+              state.selectAll([
+                if (state.query.trim().isEmpty)
+                  for (final e in state.gridEntries) e.path
+                else
+                  for (final h in state.searchResults) h.path,
+              ]);
+            },
             const SingleActivator(LogicalKeyboardKey.escape): () {
               if (_controller.text.isNotEmpty || state.query.isNotEmpty) {
                 _clear();

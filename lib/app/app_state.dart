@@ -51,7 +51,8 @@ class AppState extends ChangeNotifier {
   String? currentFolder;
   bool includeSubfolders = false;
   GridFilter filter = GridFilter.models;
-  String? selectedPath;
+  final Set<String> _selection = {};
+  String? _anchor;
   String query = '';
 
   int _running = 0;
@@ -135,7 +136,7 @@ class AppState extends ChangeNotifier {
     _sub = _indexer!.changes.listen((_) => _invalidate());
     root = path;
     currentFolder = path;
-    selectedPath = null;
+    _clearSel();
     query = '';
     _invalidate(notify: false);
     notifyListeners();
@@ -208,7 +209,7 @@ class AppState extends ChangeNotifier {
 
   void openFolder(String path) {
     currentFolder = path;
-    selectedPath = null;
+    _clearSel();
     query = '';
     _gridCache = null;
     notifyListeners();
@@ -221,8 +222,60 @@ class AppState extends ChangeNotifier {
   /// What the details pane shows: the selection, else the open folder.
   String? get detailsPath => selectedPath ?? currentFolder;
 
+  void _clearSel() {
+    _selection.clear();
+    _anchor = null;
+  }
+
+  /// Selected paths in insertion order.
+  Set<String> get selection => Set.unmodifiable(_selection);
+
+  /// The single selected path, or null when nothing or several are selected.
+  String? get selectedPath => _selection.length == 1 ? _selection.first : null;
+
+  /// What toolbar actions operate on: the selection, else the open folder.
+  List<String> get actionTargets =>
+      _selection.isNotEmpty ? _selection.toList() : [?currentFolder];
+
   void select(String? path) {
-    selectedPath = path;
+    _clearSel();
+    if (path != null) {
+      _selection.add(path);
+      _anchor = path;
+    }
+    notifyListeners();
+  }
+
+  void toggleSelect(String path) {
+    if (!_selection.remove(path)) _selection.add(path);
+    _anchor = path;
+    notifyListeners();
+  }
+
+  void selectRange(String path, List<String> ordered) {
+    final a = _anchor == null ? -1 : ordered.indexOf(_anchor!);
+    final b = ordered.indexOf(path);
+    if (a < 0 || b < 0) {
+      select(path);
+      return;
+    }
+    final lo = a < b ? a : b, hi = a < b ? b : a;
+    _selection
+      ..clear()
+      ..addAll(ordered.sublist(lo, hi + 1));
+    notifyListeners();
+  }
+
+  void selectAll(List<String> ordered) {
+    _selection
+      ..clear()
+      ..addAll(ordered);
+    _anchor = ordered.isEmpty ? null : ordered.last;
+    notifyListeners();
+  }
+
+  void clearSelection() {
+    _clearSel();
     notifyListeners();
   }
 
@@ -240,6 +293,7 @@ class AppState extends ChangeNotifier {
 
   void setQuery(String q) {
     query = q;
+    _clearSel();
     notifyListeners();
   }
 

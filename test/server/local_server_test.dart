@@ -42,9 +42,8 @@ void main() {
     final garbage = utf8.encode('<<not xml');
     final emptyZip = Archive()
       ..addFile(ArchiveFile('3D/3dmodel.model', garbage.length, garbage));
-    await File(
-      '$root/sub/empty.3mf',
-    ).writeAsBytes(ZipEncoder().encode(emptyZip));
+    await File('$root/sub/empty.3mf')
+        .writeAsBytes(ZipEncoder().encode(emptyZip));
     await File('${tmp.path}/outside.stl').writeAsBytes(bytes);
     await File('${tmp.path}/root2.stl').writeAsBytes(bytes);
     await Link('$root/escape').create(tmp.path);

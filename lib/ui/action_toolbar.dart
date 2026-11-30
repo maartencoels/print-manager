@@ -5,8 +5,7 @@ import '../platform/file_actions.dart';
 
 typedef CopyToPasteboard = Future<void> Function(List<String> paths);
 
-/// Open / Show in Finder / Copy for whatever the details pane is showing
-/// ([AppState.detailsPath]). Acts on the path only; needs no index record.
+/// Open / Show in Finder / Copy for [AppState.actionTargets]. Acts on the path only; needs no index record.
 class ActionToolbar extends StatelessWidget {
   const ActionToolbar({
     super.key,
@@ -42,9 +41,9 @@ class ActionToolbar extends StatelessWidget {
     return ListenableBuilder(
       listenable: state,
       builder: (context, _) {
-        final path = state.detailsPath;
-        VoidCallback? on(Future<void> Function(String) f) =>
-            path == null ? null : () => _guard(context, () => f(path));
+        final targets = state.actionTargets;
+        VoidCallback? on(Future<void> Function(List<String>) f) =>
+            targets.isEmpty ? null : () => _guard(context, () => f(targets));
         return Align(
           alignment: Alignment.centerLeft,
           child: Padding(
@@ -56,19 +55,27 @@ class ActionToolbar extends StatelessWidget {
                   key: const ValueKey('action-open'),
                   tooltip: 'Open',
                   icon: const Icon(Icons.open_in_new),
-                  onPressed: on(actions.open),
+                  onPressed: on((ps) async {
+                    for (final p in ps) {
+                      await actions.open(p);
+                    }
+                  }),
                 ),
                 IconButton(
                   key: const ValueKey('action-reveal'),
                   tooltip: 'Show in Finder',
                   icon: const Icon(Icons.folder_open),
-                  onPressed: on(actions.reveal),
+                  onPressed: on((ps) async {
+                    for (final p in ps) {
+                      await actions.reveal(p);
+                    }
+                  }),
                 ),
                 IconButton(
                   key: const ValueKey('action-copy'),
                   tooltip: 'Copy',
                   icon: const Icon(Icons.copy),
-                  onPressed: on((p) => copyToPasteboard([p])),
+                  onPressed: on(copyToPasteboard),
                 ),
               ],
             ),

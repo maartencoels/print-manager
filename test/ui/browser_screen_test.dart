@@ -9,6 +9,7 @@ import 'package:print_browser/core/file_kind.dart';
 import 'package:print_browser/index/index_db.dart';
 import 'package:print_browser/index/indexer.dart';
 import 'package:print_browser/library/project_detection.dart';
+import 'package:flutter/services.dart';
 import 'package:print_browser/ui/browser_screen.dart';
 
 import '../fixtures/fakes.dart';
@@ -228,6 +229,49 @@ void main() {
     expect(state.currentFolder, '/r/Cat');
     expect(state.selectedPath, isNull);
     expect(indexer.calls, contains('refresh:/r/Cat'));
+  });
+
+  testWidgets('cmd-click toggles, shift-click ranges, empty space clears', (
+    t,
+  ) async {
+    await pumpScreen(t);
+    state.openFolder('/r/Cat/Proj');
+    await t.pump();
+    Finder card(String n) => find.byKey(ValueKey('card:/r/Cat/Proj/$n'));
+    await t.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+    await t.tap(card('m1.stl'));
+    await t.tap(card('m3.stl'));
+    await t.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+    await t.pump(const Duration(milliseconds: 500));
+    expect(state.selection, {'/r/Cat/Proj/m1.stl', '/r/Cat/Proj/m3.stl'});
+    expect(find.text('2 items selected'), findsOneWidget);
+
+    await t.tap(card('m1.stl'));
+    await t.pump(const Duration(milliseconds: 500));
+    await t.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await t.tap(card('m3.stl'));
+    await t.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await t.pump(const Duration(milliseconds: 500));
+    expect(state.selection, {
+      '/r/Cat/Proj/m1.stl',
+      '/r/Cat/Proj/m2.stl',
+      '/r/Cat/Proj/m3.stl',
+    });
+    expect(find.text('3 items selected'), findsOneWidget);
+
+    await t.tapAt(t.getBottomRight(find.byType(GridView)) - const Offset(5, 5));
+    await t.pump(const Duration(milliseconds: 500));
+    expect(state.selection, isEmpty);
+  });
+
+  testWidgets('cmd-A selects everything visible', (t) async {
+    await pumpScreen(t);
+    await t.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+    await t.sendKeyEvent(LogicalKeyboardKey.keyA);
+    await t.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+    await t.pump();
+    expect(state.selection, state.gridEntries.map((e) => e.path).toSet());
+    expect(state.selection.length, greaterThan(1));
   });
 
   testWidgets('refresh button scans', (t) async {

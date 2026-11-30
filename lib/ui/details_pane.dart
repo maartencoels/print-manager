@@ -57,6 +57,7 @@ class _DetailsPaneState extends State<DetailsPane> {
     return ListenableBuilder(
       listenable: Listenable.merge([state, widget.server]),
       builder: (context, _) {
+        if (state.selection.length > 1) return _multiSummary(context);
         final path = state.detailsPath;
         var entry = path == null ? null : state.db?.get(path);
         // The indexer never stores a record for the root itself.
@@ -90,6 +91,30 @@ class _DetailsPaneState extends State<DetailsPane> {
           ],
         );
       },
+    );
+  }
+
+  Widget _multiSummary(BuildContext context) {
+    var bytes = 0;
+    for (final path in state.selection) {
+      final e = state.db?.get(path);
+      if (e != null && e.kind != FileKind.folder) bytes += e.size;
+    }
+    return Center(
+      key: const ValueKey('multi-summary'),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            '${state.selection.length} items selected',
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+          Text(
+            _formatSize(bytes),
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+        ],
+      ),
     );
   }
 

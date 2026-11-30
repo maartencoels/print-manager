@@ -106,8 +106,7 @@ void main() {
     );
     await t.pump();
     expect(row('/r/Cat/Sub'), findsNothing);
-    state.selectedPath = '/r/Cat/Sub/Proj';
-    state.notifyListeners();
+    state.select('/r/Cat/Sub/Proj');
     await t.pump();
     expect(row('/r/Cat/Sub'), findsNothing);
     state.openFolder('/r/Cat/Proj');

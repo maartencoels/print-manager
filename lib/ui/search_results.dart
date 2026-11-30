@@ -22,10 +22,14 @@ class SearchResults extends StatelessWidget {
       builder: (context, _) {
         final hits = state.searchResults;
         if (hits.isEmpty) return const Center(child: Text('No matches'));
-        return ListView.builder(
-          padding: const EdgeInsets.all(12),
-          itemCount: hits.length,
-          itemBuilder: (context, i) => _ResultRow(state: state, hit: hits[i]),
+        return GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: state.clearSelection,
+          child: ListView.builder(
+            padding: const EdgeInsets.all(12),
+            itemCount: hits.length,
+            itemBuilder: (context, i) => _ResultRow(state: state, hit: hits[i]),
+          ),
         );
       },
     );
@@ -46,7 +50,7 @@ class _ResultRow extends StatelessWidget {
     final isFolder = entry.kind == FileKind.folder;
     final role = isFolder ? state.roleOf(entry.path) : FolderRole.plain;
     final isProject = role == FolderRole.project;
-    final selected = state.selectedPath == entry.path;
+    final selected = state.selection.contains(entry.path);
     final root = state.root!;
     final where = isFolder ? entry.path : entry.parent;
     final rel = p.relative(where, from: root);
@@ -62,7 +66,9 @@ class _ResultRow extends StatelessWidget {
     return GestureDetector(
       key: ValueKey('result:${entry.path}'),
       behavior: HitTestBehavior.opaque,
-      onTap: () => state.select(entry.path),
+      onTap: () => selectWithModifiers(state, entry.path, [
+        for (final h in state.searchResults) h.path,
+      ]),
       onDoubleTap: isFolder ? () => state.openFolder(entry.path) : null,
       child: Card(
         margin: const EdgeInsets.only(bottom: 8),
