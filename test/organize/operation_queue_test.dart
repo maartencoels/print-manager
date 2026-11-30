@@ -9,6 +9,23 @@ void main() {
   setUp(() => q = OperationQueue());
   tearDown(() => q.dispose());
 
+  test('currentCancellable follows the running job', () async {
+    expect(q.currentCancellable, isFalse);
+    final first = Completer<OpResult>();
+    final second = Completer<OpResult>();
+    q.run('Copying', (_, _) => first.future, cancellable: true);
+    q.run('Renaming', (_, _) => second.future);
+    await pumpEventQueue();
+    expect(q.currentCancellable, isTrue);
+    first.complete(OpResult());
+    await pumpEventQueue();
+    expect(q.currentLabel, 'Renaming');
+    expect(q.currentCancellable, isFalse);
+    second.complete(OpResult());
+    await pumpEventQueue();
+    expect(q.currentCancellable, isFalse);
+  });
+
   test('runs jobs strictly in order, one at a time', () async {
     final log = <String>[];
     final first = Completer<OpResult>();

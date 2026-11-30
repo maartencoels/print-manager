@@ -67,7 +67,10 @@ void main() {
         fileOpsFor: (root) => FileOperations(root: root, trash: fakeTrash),
         queue: queue,
         readPasteboard: () async => pasteboard,
-        writePasteboard: (ps) async => written.add(ps),
+        writePasteboard: (ps) async {
+          written.add(ps);
+          pasteboard = ps;
+        },
       );
       await state.chooseRoot(r);
       mirror(r);
@@ -411,7 +414,7 @@ void main() {
   });
 
   group('operation bar', () {
-    testWidgets('shows label, progress, waiting and Cancel for copies', (
+    testWidgets('shows label, progress, waiting and Cancel when cancellable', (
       t,
     ) async {
       final q = OperationQueue();
@@ -437,7 +440,7 @@ void main() {
       q.run('Copying', (c, onP) {
         report = onP;
         return gate.future;
-      });
+      }, cancellable: true);
       q.run('Moving', (c, onP) async => OpResult());
       await t.pump();
       report(const OpProgress(3, 12, '/x/name.stl'));
@@ -451,7 +454,7 @@ void main() {
       await t.pump();
     });
 
-    testWidgets('no Cancel for non-copy operations', (t) async {
+    testWidgets('no Cancel for non-cancellable operations', (t) async {
       final q = OperationQueue();
       final st = AppState(
         settings: Settings(),
@@ -512,6 +515,22 @@ void main() {
       },
     );
 
+    testWidgets('Copy needs a selection and enables Paste', (t) async {
+      await boot(t);
+      bool enabled(String k) =>
+          t.widget<IconButton>(find.byKey(ValueKey(k))).onPressed != null;
+      expect(enabled('action-copy'), isFalse);
+      state.select('$r/a.stl');
+      await t.pump();
+      expect(enabled('action-paste'), isFalse);
+      await t.tap(find.byKey(const ValueKey('action-copy')));
+      await settle(t);
+      expect(written, [
+        ['$r/a.stl'],
+      ]);
+      expect(enabled('action-paste'), isTrue);
+    });
+
     testWidgets('Cancel calls cancelCurrent via the screen bar', (t) async {
       await boot(t);
       late CancelToken token;
@@ -519,7 +538,7 @@ void main() {
       queue.run('Copying', (c, onP) {
         token = c;
         return gate.future;
-      });
+      }, cancellable: true);
       await settle(t);
       await t.tap(find.byKey(const ValueKey('op-cancel')));
       expect(token.cancelled, isTrue);

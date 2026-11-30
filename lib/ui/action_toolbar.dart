@@ -3,8 +3,6 @@ import 'package:material_ui/material_ui.dart';
 import '../app/app_state.dart';
 import '../platform/file_actions.dart';
 
-typedef CopyToPasteboard = Future<void> Function(List<String> paths);
-
 /// Runs [body]; a failure is shown as a snackbar instead of thrown.
 Future<void> guardFileAction(
   BuildContext context,
@@ -24,18 +22,14 @@ Future<void> guardFileAction(
     ..showSnackBar(SnackBar(content: Text(message)));
 }
 
-/// Open / Show in Finder / Copy for [AppState.actionTargets]. Acts on the path only; needs no index record.
+/// Open / Show in Finder for [AppState.actionTargets]; Copy, Rename and Move
+/// to Trash for the explicit selection; Paste and New Folder for the open
+/// folder. Acts on the path only; needs no index record.
 class ActionToolbar extends StatefulWidget {
-  const ActionToolbar({
-    super.key,
-    required this.state,
-    required this.actions,
-    required this.copyToPasteboard,
-  });
+  const ActionToolbar({super.key, required this.state, required this.actions});
 
   final AppState state;
   final FileActions actions;
-  final CopyToPasteboard copyToPasteboard;
 
   @override
   State<ActionToolbar> createState() => _ActionToolbarState();
@@ -45,7 +39,6 @@ class _ActionToolbarState extends State<ActionToolbar>
     with WidgetsBindingObserver {
   AppState get state => widget.state;
   FileActions get actions => widget.actions;
-  CopyToPasteboard get copyToPasteboard => widget.copyToPasteboard;
 
   // The pasteboard is read on build and whenever the app regains focus,
   // not on every state change.
@@ -110,7 +103,7 @@ class _ActionToolbarState extends State<ActionToolbar>
                   key: const ValueKey('action-copy'),
                   tooltip: 'Copy',
                   icon: const Icon(Icons.copy),
-                  onPressed: on(copyToPasteboard),
+                  onPressed: sel.isEmpty ? null : () => state.copyPaths(sel),
                 ),
                 IconButton(
                   key: const ValueKey('action-paste'),

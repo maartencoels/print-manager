@@ -65,15 +65,14 @@ Future<void> main() async {
     readPasteboard: bridge.readPasteboardFiles,
     writePasteboard: bridge.copyToPasteboard,
   );
-  runApp(PrintBrowserApp(state: state, bridge: bridge));
+  runApp(PrintBrowserApp(state: state));
   unawaited(state.start());
 }
 
 /// Owns the [LocalServer] (one per root) and wires the real collaborators.
 class PrintBrowserApp extends StatefulWidget {
-  const PrintBrowserApp({super.key, required this.state, required this.bridge});
+  const PrintBrowserApp({super.key, required this.state});
   final AppState state;
-  final NativeBridge bridge;
 
   @override
   State<PrintBrowserApp> createState() => _PrintBrowserAppState();
@@ -157,7 +156,6 @@ class _PrintBrowserAppState extends State<PrintBrowserApp> {
       home: BrowserScreen(
         state: widget.state,
         fileActions: _actions,
-        copyToPasteboard: widget.bridge.copyToPasteboard,
         server: _server,
         onRetryServer: _retryServer,
       ),

@@ -31,14 +31,20 @@ extension OrganizeActions on AppState {
     await moveOrCopy(paths, dest, copy: !move);
   }
 
-  /// Puts the action targets (selection, else the open folder) on the
-  /// pasteboard.
-  Future<void> copySelection() => copyPaths(actionTargets);
+  /// Puts the explicit selection on the pasteboard (nothing when empty;
+  /// never the open folder).
+  Future<void> copySelection() => copyPaths(selection.toList());
 
-  /// Puts [targets] on the pasteboard.
-  Future<void> copyPaths(List<String> targets) async {
+  /// Puts [paths] on the pasteboard; the root is never copied.
+  Future<void> copyPaths(List<String> paths) async {
+    final r = root;
     final write = writePasteboard;
-    if (root == null || write == null || targets.isEmpty) return;
+    if (r == null || write == null) return;
+    final targets = [
+      for (final s in paths)
+        if (!p.equals(s, r)) s,
+    ];
+    if (targets.isEmpty) return;
     try {
       await write(targets);
       await refreshPasteboard();
@@ -65,10 +71,14 @@ extension OrganizeActions on AppState {
       );
       return;
     }
+    // Cancel only matters for items that are copied: all of a copy, and
+    // the outside-root items of a move (those are copied, never moved).
+    final copies = copy || sources.any((s) => !_within(r, p.normalize(s)));
     await _runOp(
       verb,
       copy ? 'Copying' : 'Moving',
       sources.length,
+      cancellable: copies,
       (ops, cancel, onProgress) => (copy ? ops.copy : ops.move)(
         sources,
         destDir,
@@ -128,16 +138,13 @@ extension OrganizeActions on AppState {
     return res == null || res.created.isEmpty ? null : res.created.first;
   }
 
-  /// ⇧⌘N / New Folder: creates the folder, then opens inline rename on it.
-  /// With [inFolder] other than the open folder nothing is in view to
-  /// rename, so the folder is just created.
+  /// ⇧⌘N / New Folder: creates the folder, then opens inline rename on it
+  /// if its card is in the grid. Otherwise (another folder, or the flat
+  /// "Include subfolders" grid, which shows no folders) it is just created.
   Future<void> newFolderAndRename({String? inFolder}) async {
     final path = await newFolder(inFolder: inFolder);
     if (path == null) return;
-    final open = currentFolder;
-    if (inFolder == null || (open != null && p.equals(inFolder, open))) {
-      startRename(path);
-    }
+    if (gridEntries.any((e) => p.equals(e.path, path))) startRename(path);
   }
 
   Future<({ClashAction action, bool applyToAll})> _resolveClash(
@@ -169,6 +176,7 @@ extension OrganizeActions on AppState {
     )
     job, {
     bool report = true,
+    bool cancellable = false,
   }) async {
     final ops = _fileOps;
     final r = root;
@@ -177,7 +185,11 @@ extension OrganizeActions on AppState {
     OpResult? res;
     await _track(() async {
       try {
-        res = await operations.run(label, (c, onP) => job(ops, c, onP));
+        res = await operations.run(
+          label,
+          (c, onP) => job(ops, c, onP),
+          cancellable: cancellable,
+        );
       } catch (e) {
         _lastOpError = _describe(e);
       }
@@ -196,26 +208,9 @@ extension OrganizeActions on AppState {
   }
 
   Future<void> _afterOp(OpResult res, String r) async {
-    // Project overrides follow moved folders; trashed ones are dropped.
-    if (res.moved.isNotEmpty || res.trashed.isNotEmpty) {
-      final next = rekeyOverrides(
-        settings.projectOverrides,
-        res.moved,
-        res.trashed,
-      );
-      if (!mapEquals(next, settings.projectOverrides)) {
-        settings.projectOverrides = next;
-        try {
-          await settings.save(settingsFile);
-        } catch (e) {
-          _fail(e);
-        }
-        _indexer?.setOverrides(Map.of(next));
-      }
-    }
-
     // The open folder follows a move; if trashed, go to the nearest
-    // ancestor that still exists.
+    // ancestor that still exists. Done before any await so a following
+    // queued operation never sees a stale open folder.
     final open = currentFolder;
     if (open != null) {
       var cf = open;
@@ -233,6 +228,24 @@ extension OrganizeActions on AppState {
       if (cf != open) {
         currentFolder = cf;
         _gridCache = null;
+      }
+    }
+
+    // Project overrides follow moved folders; trashed ones are dropped.
+    if (res.moved.isNotEmpty || res.trashed.isNotEmpty) {
+      final next = rekeyOverrides(
+        settings.projectOverrides,
+        res.moved,
+        res.trashed,
+      );
+      if (!mapEquals(next, settings.projectOverrides)) {
+        settings.projectOverrides = next;
+        try {
+          await settings.save(settingsFile);
+        } catch (e) {
+          _fail(e);
+        }
+        _indexer?.setOverrides(Map.of(next));
       }
     }
 

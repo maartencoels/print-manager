@@ -325,14 +325,22 @@ void main() {
     expect(state.lastError, isNotNull);
   });
 
-  test('copySelection writes the action targets', () async {
+  test('copySelection writes only the explicit selection', () async {
     await setUpState({'A/a.stl': 'a'});
     state.openFolder('$r/A');
     await state.copySelection();
-    expect(written.last, ['$r/A']);
+    expect(written, isEmpty);
     state.select('$r/A/a.stl');
     await state.copySelection();
     expect(written.last, ['$r/A/a.stl']);
+  });
+
+  test('copyPaths never puts the root on the pasteboard', () async {
+    await setUpState({'a.stl': 'a'});
+    await state.copyPaths([r]);
+    expect(written, isEmpty);
+    await state.copyPaths([r, '$r/a.stl']);
+    expect(written.last, ['$r/a.stl']);
   });
 
   test('newFolder creates, refreshes, selects and returns the path', () async {
@@ -346,6 +354,20 @@ void main() {
     expect(refreshes(), ['$r/A']);
     expect(state.selection, {made});
     expect(await state.newFolder(), '$r/A/untitled folder 2');
+  });
+
+  test('newFolderAndRename renames only a folder shown in the grid', () async {
+    await setUpState({'A/': ''});
+    state.openFolder('$r/A');
+    await pumpEventQueue();
+    state.setIncludeSubfolders(true);
+    await state.newFolderAndRename();
+    expect(Directory('$r/A/untitled folder').existsSync(), isTrue);
+    expect(state.renamingPath, isNull);
+
+    state.setIncludeSubfolders(false);
+    await state.newFolderAndRename();
+    expect(state.renamingPath, '$r/A/untitled folder 2');
   });
 
   test('selection only holds results visible in the current folder', () async {
@@ -372,6 +394,20 @@ void main() {
     expect(labels.single, isNotNull);
     expect(exists('$r/x 2.stl'), isTrue);
     expect(state.selection, {'$r/x 2.stl'});
+  });
+
+  test('copies and moves of outside items can be cancelled', () async {
+    await setUpState({'x.stl': 'old', 'D/x.stl': 'old'});
+    final seen = <(String?, bool)>[];
+    state.clashResolver = (name, {required isFolder, required more}) async {
+      seen.add((queue.currentLabel, queue.currentCancellable));
+      return (action: ClashAction.keepBoth, applyToAll: false);
+    };
+    pasteboard = ['$out/x.stl'];
+    await state.paste();
+    await state.paste(move: true);
+    await state.moveOrCopy(['$r/x.stl'], '$r/D', copy: false);
+    expect(seen, [('Copying', true), ('Moving', true), ('Moving', false)]);
   });
 
   test('entry points are no-ops without a root', () async {

@@ -7,7 +7,6 @@ import 'package:material_ui/material_ui.dart';
 
 import '../app/app_state.dart';
 import '../platform/file_actions.dart';
-import '../platform/native_bridge.dart';
 import '../server/server_status.dart';
 import 'action_toolbar.dart';
 import 'details_pane.dart';
@@ -29,7 +28,6 @@ class BrowserScreen extends StatefulWidget {
     required this.state,
     this.pickDirectory = getDirectoryPath,
     this.fileActions,
-    this.copyToPasteboard,
     this.server,
     this.onRetryServer,
     this.previewBuilder = defaultWebPreview,
@@ -40,7 +38,6 @@ class BrowserScreen extends StatefulWidget {
 
   /// Toolbar and details pane collaborators; defaults are the real implementations.
   final FileActions? fileActions;
-  final CopyToPasteboard? copyToPasteboard;
   final ValueListenable<ServerStatus>? server;
   final VoidCallback? onRetryServer;
   final WebPreviewBuilder previewBuilder;
@@ -266,7 +263,6 @@ class _BrowserScreenState extends State<BrowserScreen> {
   Widget build(BuildContext context) {
     final pickDirectory = widget.pickDirectory;
     final fileActions = widget.fileActions;
-    final copyToPasteboard = widget.copyToPasteboard;
     final server = widget.server;
     final onRetryServer = widget.onRetryServer;
     final previewBuilder = widget.previewBuilder;
@@ -324,9 +320,6 @@ class _BrowserScreenState extends State<BrowserScreen> {
                                 ActionToolbar(
                                   state: state,
                                   actions: fileActions ?? FileActions(),
-                                  copyToPasteboard:
-                                      copyToPasteboard ??
-                                      NativeBridge().copyToPasteboard,
                                 ),
                                 Expanded(
                                   child: state.query.trim().isEmpty

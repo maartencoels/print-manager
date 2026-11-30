@@ -25,6 +25,7 @@ void main() {
       settingsFile: File('$root/../toolbar_settings_${tmp.hashCode}.json'),
       openIndex: (r, {previousRoot}) =>
           (db: IndexDb.memory(root: r), indexer: FakeIndexer()),
+      writePasteboard: (paths) async => copied.add(paths),
     );
     await state.chooseRoot(root);
     actions = FakeActions();
@@ -40,11 +41,7 @@ void main() {
   Future<void> pump(WidgetTester t) => t.pumpWidget(
     MaterialApp(
       home: Scaffold(
-        body: ActionToolbar(
-          state: state,
-          actions: actions,
-          copyToPasteboard: (paths) async => copied.add(paths),
-        ),
+        body: ActionToolbar(state: state, actions: actions),
       ),
     ),
   );
@@ -66,13 +63,17 @@ void main() {
     ]);
   });
 
-  testWidgets('nothing selected at root acts on the root', (t) async {
+  testWidgets('nothing selected opens the open folder; Copy is disabled', (
+    t,
+  ) async {
     await pump(t);
     await tapAll(t);
     expect(actions.calls, ['open:$root', 'reveal:$root']);
-    expect(copied, [
-      [root],
-    ]);
+    expect(copied, isEmpty);
+    expect(
+      t.widget<IconButton>(find.byKey(const ValueKey('action-copy'))).onPressed,
+      isNull,
+    );
   });
 
   testWidgets('follows selection changes', (t) async {

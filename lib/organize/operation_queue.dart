@@ -16,6 +16,7 @@ class OperationQueue extends ChangeNotifier {
   String? _label;
   OpProgress? _progress;
   CancelToken? _token;
+  bool _cancellable = false;
   int _pending = 0;
   bool _disposed = false;
 
@@ -30,8 +31,17 @@ class OperationQueue extends ChangeNotifier {
 
   bool get busy => _label != null;
 
+  /// Whether the running operation offers Cancel (see [run]).
+  bool get currentCancellable => _cancellable;
+
   /// Queues [job]; completes with its result (or error) once it has run.
-  Future<OpResult> run(String label, OperationJob job) {
+  /// [cancellable] marks jobs that honour [cancelCurrent] (anything that
+  /// copies); the UI offers Cancel only for those.
+  Future<OpResult> run(
+    String label,
+    OperationJob job, {
+    bool cancellable = false,
+  }) {
     _pending++;
     _notify();
     final done = Completer<OpResult>();
@@ -39,6 +49,7 @@ class OperationQueue extends ChangeNotifier {
       _pending--;
       final token = _token = CancelToken();
       _label = label;
+      _cancellable = cancellable;
       _progress = null;
       _notify();
       try {
@@ -54,6 +65,7 @@ class OperationQueue extends ChangeNotifier {
       } finally {
         _token = null;
         _label = null;
+        _cancellable = false;
         _progress = null;
         _notify();
       }

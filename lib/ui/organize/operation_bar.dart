@@ -4,7 +4,7 @@ import 'package:path/path.dart' as p;
 import '../../app/app_state.dart';
 
 /// Status line for the running file operation: label, progress, queue depth
-/// and (for copies) Cancel. Empty while the queue is idle.
+/// and (for operations that copy) Cancel. Empty while the queue is idle.
 class OperationBar extends StatelessWidget {
   const OperationBar({super.key, required this.state});
   final AppState state;
@@ -35,7 +35,7 @@ class OperationBar extends StatelessWidget {
                   padding: const EdgeInsets.only(left: 8),
                   child: Text('+${q.pending} waiting'),
                 ),
-              if (label == 'Copying')
+              if (q.currentCancellable)
                 TextButton(
                   key: const ValueKey('op-cancel'),
                   onPressed: q.cancelCurrent,
