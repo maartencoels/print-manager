@@ -4,12 +4,15 @@ import 'package:path/path.dart' as p;
 import '../app/app_state.dart';
 import '../index/records.dart';
 import '../library/project_detection.dart';
+import '../platform/file_actions.dart';
+import 'organize/context_menu.dart';
 
 /// Expandable tree of the root's folders. Children are read lazily from the
 /// index when a node is expanded.
 class FolderTree extends StatefulWidget {
-  const FolderTree({super.key, required this.state});
+  const FolderTree({super.key, required this.state, this.actions});
   final AppState state;
+  final FileActions? actions;
 
   @override
   State<FolderTree> createState() => _FolderTreeState();
@@ -99,6 +102,16 @@ class _FolderTreeState extends State<FolderTree> {
                 open ? _expanded.remove(f.path) : _expanded.add(f.path);
               }),
               onTap: () => widget.state.openFolder(f.path),
+              onSecondaryTap: (pos) => showEntryMenu(
+                context,
+                pos,
+                widget.state,
+                target: f.path,
+                allowPaste: true,
+                allowNewFolder: true,
+                actions: widget.actions,
+                rename: (path) => showRenameDialog(context, widget.state, path),
+              ),
             );
           },
         );
@@ -140,6 +153,7 @@ class _TreeRow extends StatelessWidget {
     required this.selected,
     required this.onToggle,
     required this.onTap,
+    required this.onSecondaryTap,
   });
 
   final String name;
@@ -147,12 +161,14 @@ class _TreeRow extends StatelessWidget {
   final FolderRole role;
   final bool expandable, expanded, selected;
   final VoidCallback onToggle, onTap;
+  final void Function(Offset) onSecondaryTap;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return InkWell(
       onTap: onTap,
+      onSecondaryTapUp: (d) => onSecondaryTap(d.globalPosition),
       child: Container(
         color: selected ? scheme.secondaryContainer : null,
         padding: EdgeInsets.only(left: 4.0 + depth * 16, right: 8),

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -450,6 +451,155 @@ void main() {
       gate.complete(OpResult());
       await t.pump();
       await t.pump();
+    });
+  });
+
+  group('context menus', () {
+    Future<void> rightClick(WidgetTester t, Finder f) async {
+      await t.tap(f, buttons: kSecondaryButton, warnIfMissed: false);
+      await t.pump();
+      await t.pump();
+    }
+
+    List<String> menuLabels(WidgetTester t) => [
+      for (final w in t.widgetList<PopupMenuItem<Object?>>(
+        find.byWidgetPredicate((w) => w is PopupMenuItem),
+      ))
+        ((w.child! as Text).data!),
+    ];
+
+    bool menuEnabled(WidgetTester t, String label) => t
+        .widget<PopupMenuItem<Object?>>(
+          find.ancestor(
+            of: find.text(label),
+            matching: find.byWidgetPredicate((w) => w is PopupMenuItem),
+          ),
+        )
+        .enabled;
+
+    testWidgets('card menu lists the items in order', (t) async {
+      await boot(t);
+      await rightClick(t, find.byKey(ValueKey('card:$r/a.stl')));
+      expect(menuLabels(t), [
+        'Open',
+        'Show in Finder',
+        'Copy',
+        'Rename',
+        'Move to Trash',
+      ]);
+    });
+
+    testWidgets('folder card menu adds Paste', (t) async {
+      await boot(t);
+      await rightClick(t, find.byKey(ValueKey('card:$r/Sub')));
+      expect(menuLabels(t), [
+        'Open',
+        'Show in Finder',
+        'Copy',
+        'Paste',
+        'Rename',
+        'Move to Trash',
+      ]);
+      expect(menuEnabled(t, 'Paste'), isFalse);
+    });
+
+    testWidgets('empty grid space offers Paste and New Folder only', (t) async {
+      await boot(t);
+      final grid = find.byType(GridView);
+      await t.tapAt(
+        t.getRect(grid).bottomCenter - const Offset(0, 20),
+        buttons: kSecondaryButton,
+      );
+      await t.pump();
+      await t.pump();
+      expect(menuLabels(t), ['Paste', 'New Folder']);
+    });
+
+    testWidgets('search result menu has no Paste or New Folder', (t) async {
+      await boot(t);
+      state.setQuery('a');
+      await t.pump();
+      await t.pump();
+      await rightClick(t, find.byKey(ValueKey('result:$r/a.stl')));
+      expect(menuLabels(t), [
+        'Open',
+        'Show in Finder',
+        'Copy',
+        'Rename',
+        'Move to Trash',
+      ]);
+    });
+
+    testWidgets('right-click selection rules', (t) async {
+      await boot(t);
+      state.selectAll(['$r/a.stl', '$r/b.stl']);
+      await t.pump();
+      await rightClick(t, find.byKey(ValueKey('card:$r/a.stl')));
+      expect(state.selection, {'$r/a.stl', '$r/b.stl'});
+      expect(menuLabels(t), isNot(contains('Rename')));
+      await t.tapAt(const Offset(2, 2));
+      await t.pump();
+      await rightClick(t, find.byKey(ValueKey('card:$r/Sub')));
+      expect(state.selection, {'$r/Sub'});
+    });
+
+    testWidgets('Move to Trash trashes the selection', (t) async {
+      await boot(t);
+      await rightClick(t, find.byKey(ValueKey('card:$r/a.stl')));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Move to Trash'));
+      await settle(t);
+      expect(File('$r/a.stl').existsSync(), isFalse);
+      expect(trashDir.listSync(), hasLength(1));
+    });
+
+    testWidgets('Paste on a folder card pastes into that folder', (t) async {
+      await boot(t);
+      late String out;
+      await t.runAsync(() async {
+        out = (await makeTree({'x.stl': 'x'})).resolveSymbolicLinksSync();
+      });
+      pasteboard = ['$out/x.stl'];
+      await rightClick(t, find.byKey(ValueKey('card:$r/Sub')));
+      expect(menuEnabled(t, 'Paste'), isTrue);
+      await t.pumpAndSettle();
+      await t.tap(find.text('Paste'));
+      await settle(t);
+      expect(File('$r/Sub/x.stl').existsSync(), isTrue);
+    });
+
+    testWidgets('tree row New Folder creates inside that folder', (t) async {
+      await boot(t);
+      await rightClick(t, find.byKey(ValueKey('tree:$r/Sub')));
+      expect(menuLabels(t), [
+        'Open',
+        'Show in Finder',
+        'Copy',
+        'Paste',
+        'Rename',
+        'New Folder',
+        'Move to Trash',
+      ]);
+      await t.pumpAndSettle();
+      await t.tap(find.text('New Folder'));
+      await settle(t);
+      expect(Directory('$r/Sub/untitled folder').existsSync(), isTrue);
+      expect(state.renamingPath, isNull);
+    });
+
+    testWidgets('tree row Rename opens a dialog', (t) async {
+      await boot(t);
+      await rightClick(t, find.byKey(ValueKey('tree:$r/Sub')));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Rename'));
+      await t.pumpAndSettle();
+      await t.enterText(
+        find.byKey(const ValueKey('rename-dialog-field')),
+        'Renamed',
+      );
+      await t.tap(find.widgetWithText(FilledButton, 'Rename'));
+      await settle(t);
+      expect(Directory('$r/Renamed').existsSync(), isTrue);
     });
   });
 }

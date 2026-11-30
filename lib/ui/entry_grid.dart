@@ -7,6 +7,8 @@ import '../app/app_state.dart';
 import '../core/file_kind.dart';
 import '../index/records.dart';
 import '../library/project_detection.dart';
+import '../platform/file_actions.dart';
+import 'organize/context_menu.dart';
 import 'organize/rename_field.dart';
 
 IconData iconForKind(FileKind k) => switch (k) {
@@ -36,8 +38,20 @@ String fileCountLabel(int n) => n == 1 ? '1 file' : '$n files';
 /// Toolbar (include-subfolders checkbox, filter chips) and the lazily built
 /// grid of cards for [AppState.gridEntries].
 class EntryGrid extends StatelessWidget {
-  const EntryGrid({super.key, required this.state});
+  const EntryGrid({super.key, required this.state, this.actions});
   final AppState state;
+  final FileActions? actions;
+
+  GestureTapUpCallback _emptyMenu(BuildContext context) =>
+      (d) => showEntryMenu(
+        context,
+        d.globalPosition,
+        state,
+        target: null,
+        allowPaste: true,
+        allowNewFolder: true,
+        actions: actions,
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -54,11 +68,13 @@ class EntryGrid extends StatelessWidget {
                   ? GestureDetector(
                       behavior: HitTestBehavior.opaque,
                       onTap: state.clearSelection,
+                      onSecondaryTapUp: _emptyMenu(context),
                       child: const Center(child: Text('Nothing here')),
                     )
                   : GestureDetector(
                       behavior: HitTestBehavior.opaque,
                       onTap: state.clearSelection,
+                      onSecondaryTapUp: _emptyMenu(context),
                       child: GridView.builder(
                         padding: const EdgeInsets.all(12),
                         gridDelegate:
@@ -69,8 +85,11 @@ class EntryGrid extends StatelessWidget {
                               mainAxisSpacing: 12,
                             ),
                         itemCount: entries.length,
-                        itemBuilder: (context, i) =>
-                            _Card(state: state, entry: entries[i]),
+                        itemBuilder: (context, i) => _Card(
+                          state: state,
+                          entry: entries[i],
+                          actions: actions,
+                        ),
                       ),
                     ),
             ),
@@ -166,9 +185,10 @@ class EntryThumbnail extends StatelessWidget {
 }
 
 class _Card extends StatelessWidget {
-  const _Card({required this.state, required this.entry});
+  const _Card({required this.state, required this.entry, this.actions});
   final AppState state;
   final EntryRecord entry;
+  final FileActions? actions;
 
   @override
   Widget build(BuildContext context) {
@@ -181,6 +201,14 @@ class _Card extends StatelessWidget {
         for (final e in state.gridEntries) e.path,
       ]),
       onDoubleTap: isFolder ? () => state.openFolder(entry.path) : null,
+      onSecondaryTapUp: (d) => showEntryMenu(
+        context,
+        d.globalPosition,
+        state,
+        target: entry.path,
+        allowPaste: isFolder,
+        actions: actions,
+      ),
       child: Card(
         clipBehavior: Clip.antiAlias,
         shape: RoundedRectangleBorder(

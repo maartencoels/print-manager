@@ -4,13 +4,19 @@ part of 'app_state.dart';
 /// through [AppState.operations], never throw, and report failures in
 /// [AppState.lastError]. Without a root they do nothing.
 extension OrganizeActions on AppState {
-  /// Pastes the pasteboard's files into the open folder (hidden top-level
-  /// items are skipped). With [move], sources inside the root are moved;
-  /// sources outside it are always copied.
+  /// Pastes into the open folder; see [pasteInto].
   Future<void> paste({bool move = false}) async {
     final dest = currentFolder;
+    if (dest == null) return;
+    await pasteInto(dest, move: move);
+  }
+
+  /// Pastes the pasteboard's files into [dest] (hidden top-level items are
+  /// skipped). With [move], sources inside the root are moved; sources outside
+  /// it are always copied.
+  Future<void> pasteInto(String dest, {bool move = false}) async {
     final read = readPasteboard;
-    if (_fileOps == null || dest == null || read == null) return;
+    if (_fileOps == null || read == null) return;
     final List<String> paths;
     try {
       paths = [
@@ -103,10 +109,10 @@ extension OrganizeActions on AppState {
     return res.ok ? null : res.errors.first.message;
   }
 
-  /// Creates `untitled folder` (or `… N`) in the open folder and selects it;
-  /// returns its path for inline rename, or null on failure.
-  Future<String?> newFolder() async {
-    final dir = currentFolder;
+  /// Creates `untitled folder` (or `… N`) in [inFolder] (default the open
+  /// folder) and selects it if visible; returns its path, or null on failure.
+  Future<String?> newFolder({String? inFolder}) async {
+    final dir = inFolder ?? currentFolder;
     if (dir == null) return null;
     final res = await _runOp(
       'create',
@@ -118,9 +124,15 @@ extension OrganizeActions on AppState {
   }
 
   /// ⇧⌘N / New Folder: creates the folder, then opens inline rename on it.
-  Future<void> newFolderAndRename() async {
-    final path = await newFolder();
-    if (path != null) startRename(path);
+  /// With [inFolder] other than the open folder nothing is in view to
+  /// rename, so the folder is just created.
+  Future<void> newFolderAndRename({String? inFolder}) async {
+    final path = await newFolder(inFolder: inFolder);
+    if (path == null) return;
+    final open = currentFolder;
+    if (inFolder == null || (open != null && p.equals(inFolder, open))) {
+      startRename(path);
+    }
   }
 
   Future<({ClashAction action, bool applyToAll})> _resolveClash(

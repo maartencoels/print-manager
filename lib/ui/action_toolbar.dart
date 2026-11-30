@@ -5,6 +5,25 @@ import '../platform/file_actions.dart';
 
 typedef CopyToPasteboard = Future<void> Function(List<String> paths);
 
+/// Runs [body]; a failure is shown as a snackbar instead of thrown.
+Future<void> guardFileAction(
+  BuildContext context,
+  Future<void> Function() body,
+) async {
+  String? message;
+  try {
+    await body();
+  } on FileActionException catch (e) {
+    message = e.message;
+  } catch (e) {
+    message = '$e';
+  }
+  if (message == null || !context.mounted) return;
+  ScaffoldMessenger.maybeOf(context)
+    ?..hideCurrentSnackBar()
+    ..showSnackBar(SnackBar(content: Text(message)));
+}
+
 /// Open / Show in Finder / Copy for [AppState.actionTargets]. Acts on the path only; needs no index record.
 class ActionToolbar extends StatefulWidget {
   const ActionToolbar({
@@ -48,23 +67,8 @@ class _ActionToolbarState extends State<ActionToolbar>
     if (s == AppLifecycleState.resumed) state.refreshPasteboard();
   }
 
-  Future<void> _guard(
-    BuildContext context,
-    Future<void> Function() body,
-  ) async {
-    String? message;
-    try {
-      await body();
-    } on FileActionException catch (e) {
-      message = e.message;
-    } catch (e) {
-      message = '$e';
-    }
-    if (message == null || !context.mounted) return;
-    ScaffoldMessenger.maybeOf(context)
-      ?..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message)));
-  }
+  Future<void> _guard(BuildContext context, Future<void> Function() body) =>
+      guardFileAction(context, body);
 
   @override
   Widget build(BuildContext context) {

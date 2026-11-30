@@ -5,15 +5,18 @@ import '../app/app_state.dart';
 import '../core/file_kind.dart';
 import '../index/records.dart';
 import '../library/project_detection.dart';
+import '../platform/file_actions.dart';
 import 'entry_grid.dart';
+import 'organize/context_menu.dart';
 
 const _maxMatchedLines = 3;
 
 /// Lazily built list of [AppState.searchResults], replacing the folder grid
 /// while a query is active.
 class SearchResults extends StatelessWidget {
-  const SearchResults({super.key, required this.state});
+  const SearchResults({super.key, required this.state, this.actions});
   final AppState state;
+  final FileActions? actions;
 
   @override
   Widget build(BuildContext context) {
@@ -28,7 +31,8 @@ class SearchResults extends StatelessWidget {
           child: ListView.builder(
             padding: const EdgeInsets.all(12),
             itemCount: hits.length,
-            itemBuilder: (context, i) => _ResultRow(state: state, hit: hits[i]),
+            itemBuilder: (context, i) =>
+                _ResultRow(state: state, hit: hits[i], actions: actions),
           ),
         );
       },
@@ -37,9 +41,10 @@ class SearchResults extends StatelessWidget {
 }
 
 class _ResultRow extends StatelessWidget {
-  const _ResultRow({required this.state, required this.hit});
+  const _ResultRow({required this.state, required this.hit, this.actions});
   final AppState state;
   final SearchHit hit;
+  final FileActions? actions;
 
   @override
   Widget build(BuildContext context) {
@@ -70,6 +75,15 @@ class _ResultRow extends StatelessWidget {
         for (final h in state.searchResults) h.path,
       ]),
       onDoubleTap: isFolder ? () => state.openFolder(entry.path) : null,
+      onSecondaryTapUp: (d) => showEntryMenu(
+        context,
+        d.globalPosition,
+        state,
+        target: entry.path,
+        allowPaste: false,
+        actions: actions,
+        rename: (path) => showRenameDialog(context, state, path),
+      ),
       child: Card(
         margin: const EdgeInsets.only(bottom: 8),
         clipBehavior: Clip.antiAlias,

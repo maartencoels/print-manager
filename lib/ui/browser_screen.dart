@@ -271,7 +271,10 @@ class _BrowserScreenState extends State<BrowserScreen> {
                             SizedBox(
                               key: const ValueKey('tree-slot'),
                               width: tree,
-                              child: FolderTree(state: state),
+                              child: FolderTree(
+                                state: state,
+                                actions: fileActions,
+                              ),
                             ),
                             PaneDivider(
                               key: const ValueKey('divider-tree'),
@@ -292,8 +295,14 @@ class _BrowserScreenState extends State<BrowserScreen> {
                                   ),
                                   Expanded(
                                     child: state.query.trim().isEmpty
-                                        ? EntryGrid(state: state)
-                                        : SearchResults(state: state),
+                                        ? EntryGrid(
+                                            state: state,
+                                            actions: fileActions,
+                                          )
+                                        : SearchResults(
+                                            state: state,
+                                            actions: fileActions,
+                                          ),
                                   ),
                                 ],
                               ),
