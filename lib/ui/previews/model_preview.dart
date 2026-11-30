@@ -14,6 +14,7 @@ class ModelPreview extends StatefulWidget {
     required this.thumbPath,
     required this.server,
     this.onRetry,
+    this.onOpen,
     required this.webPreview,
   });
 
@@ -21,6 +22,9 @@ class ModelPreview extends StatefulWidget {
   final String? thumbPath;
   final ServerStatus server;
   final VoidCallback? onRetry;
+
+  /// Optional shortcut that opens the file in its default app.
+  final VoidCallback? onOpen;
   final WebPreviewBuilder webPreview;
 
   @override
@@ -60,21 +64,36 @@ class _ModelPreviewState extends State<ModelPreview> {
                 ),
         ),
         const SizedBox(height: 4),
-        Align(
-          alignment: Alignment.centerLeft,
-          child: FilterChip(
-            key: const ValueKey('toggle-3d'),
-            label: Text(switch (status) {
-              ServerStarting() => '3D (starting viewer...)',
-              ServerFailed() => '3D (unavailable)',
-              ServerReady() => '3D',
-            }),
-            selected: _show3d,
-            // Enabled when failed too, so the error and Retry are reachable.
-            onSelected: status is ServerStarting
-                ? null
-                : (v) => setState(() => _show3d = v),
-          ),
+        Wrap(
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 8,
+          children: [
+            FilterChip(
+              key: const ValueKey('toggle-3d'),
+              label: Text(switch (status) {
+                ServerStarting() => '3D (starting viewer...)',
+                ServerFailed() => '3D (unavailable)',
+                ServerReady() => '3D',
+              }),
+              selected: _show3d,
+              // Enabled when failed too, so the error and Retry are reachable.
+              onSelected: status is ServerStarting
+                  ? null
+                  : (v) => setState(() => _show3d = v),
+            ),
+            if (widget.onOpen != null) ...[
+              TextButton.icon(
+                key: const ValueKey('details-open'),
+                onPressed: widget.onOpen,
+                icon: const Icon(Icons.open_in_new, size: 16),
+                label: const Text('Open'),
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+              ),
+            ],
+          ],
         ),
       ],
     );

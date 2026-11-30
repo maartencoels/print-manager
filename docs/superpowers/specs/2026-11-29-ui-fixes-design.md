@@ -24,7 +24,9 @@ grows into a file organizer. Small, independent changes.
    existing Up / folder name / Include subfolders controls. They act on the
    selection, or on the open folder when nothing is selected. The details pane
    no longer has these buttons. The per-model Open buttons in a project's
-   "Model files" list stay. The toolbar is shown in the search view too
+   "Model files" list stay. Exception (user request 2026-11-30): for model
+   files (STL, 3MF) the details pane keeps an Open button next to the 3D
+   toggle. The toolbar is shown in the search view too
    (acting on the selected result). *(Builder may choose icons with tooltips
    or text buttons; keep it compact.)*
 3. **Tree follows the middle panel.** Whenever `currentFolder` changes (double

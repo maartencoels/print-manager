@@ -106,6 +106,7 @@ class _DetailsPaneState extends State<DetailsPane> {
             thumbPath: e.thumbPath,
             server: server,
             onRetry: widget.onRetryServer,
+            onOpen: () => _guard(() => widget.actions.open(e.path)),
             webPreview: widget.previewBuilder,
           ),
         ];

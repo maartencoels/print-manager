@@ -8,6 +8,7 @@ import 'package:print_browser/core/file_kind.dart';
 import 'package:print_browser/index/index_db.dart';
 import 'package:print_browser/index/records.dart';
 import 'package:print_browser/library/project_detection.dart';
+import 'package:print_browser/platform/file_actions.dart';
 import 'package:print_browser/server/local_server.dart';
 import 'package:print_browser/server/server_status.dart';
 import 'package:print_browser/ui/details_pane.dart';
@@ -277,6 +278,40 @@ void main() {
   testWidgets('unsupported type shows generic icon', (t) async {
     await pumpPane(t, 'gadget.f3d');
     expect(find.byKey(const ValueKey('generic-icon')), findsOneWidget);
+  });
+
+  group('details Open button', () {
+    const key = ValueKey('details-open');
+    testWidgets('STL: button opens that file', (t) async {
+      await pumpPane(t, 'loose.stl');
+      expect(find.byKey(key), findsOneWidget);
+      await t.tap(find.byKey(key));
+      await t.pump();
+      expect(actions.calls, ['open:$root/loose.stl']);
+    });
+
+    testWidgets('3MF: button present', (t) async {
+      await pumpPane(t, 'thing.3mf');
+      expect(find.byKey(key), findsOneWidget);
+    });
+
+    testWidgets('folder and PDF: no button', (t) async {
+      write('doc.pdf');
+      db.upsert(rec('$root/doc.pdf', FileKind.pdf));
+      await pumpPane(t, 'Cat');
+      expect(find.byKey(key), findsNothing);
+      state.select('$root/doc.pdf');
+      await t.pump();
+      expect(find.byKey(key), findsNothing);
+    });
+
+    testWidgets('open error shows snackbar', (t) async {
+      actions.error = FileActionException('Cannot open it');
+      await pumpPane(t, 'loose.stl');
+      await t.tap(find.byKey(key));
+      await t.pump();
+      expect(find.text('Cannot open it'), findsOneWidget);
+    });
   });
 
   for (final rel in ['loose.stl', 'doc.pdf']) {
