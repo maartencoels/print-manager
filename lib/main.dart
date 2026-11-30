@@ -11,6 +11,7 @@ import 'app/cache.dart';
 import 'app/settings.dart';
 import 'index/index_db.dart';
 import 'index/indexer.dart';
+import 'organize/file_operations.dart';
 import 'platform/file_actions.dart';
 import 'platform/native_bridge.dart';
 import 'server/local_server.dart';
@@ -60,6 +61,9 @@ Future<void> main() async {
     settings: settings,
     settingsFile: settingsFile,
     openIndex: openIndex,
+    fileOpsFor: (root) => FileOperations(root: root, trash: bridge.trash),
+    readPasteboard: bridge.readPasteboardFiles,
+    writePasteboard: bridge.copyToPasteboard,
   );
   runApp(PrintBrowserApp(state: state, bridge: bridge));
   unawaited(state.start());

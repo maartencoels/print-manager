@@ -22,6 +22,9 @@ class FakeIndexer implements Indexer {
   Object? scanError;
   final calls = <String>[];
   final overrides = <Map<String, bool>>[];
+
+  /// Called after recording a refresh (e.g. to update a test index).
+  void Function(String folder)? onRefresh;
   final _c = Stream<void>.empty();
   @override
   Future<ScanStats> scan() async {
@@ -33,6 +36,7 @@ class FakeIndexer implements Indexer {
   @override
   Future<ScanStats> refreshFolder(String folder) async {
     calls.add('refresh:$folder');
+    onRefresh?.call(folder);
     return const ScanStats();
   }
 

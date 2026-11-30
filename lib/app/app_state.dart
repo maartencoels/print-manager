@@ -9,7 +9,11 @@ import '../index/index_db.dart';
 import '../index/indexer.dart';
 import '../index/records.dart';
 import '../library/project_detection.dart';
+import '../organize/file_operations.dart';
+import '../organize/operation_queue.dart';
 import 'settings.dart';
+
+part 'organize_actions.dart';
 
 enum GridFilter { models, images, documents, all }
 
@@ -37,11 +41,34 @@ class AppState extends ChangeNotifier {
     required this.settings,
     required this.settingsFile,
     required this.openIndex,
-  });
+    this.fileOpsFor,
+    OperationQueue? queue,
+    this.readPasteboard,
+    this.writePasteboard,
+  }) : operations = queue ?? OperationQueue(),
+       _ownsQueue = queue == null;
 
   final Settings settings;
   final File settingsFile;
   final OpenIndex openIndex;
+
+  /// Builds the disk service for a root (recreated whenever the root changes).
+  final FileOperations Function(String root)? fileOpsFor;
+
+  /// File operations run here, one at a time.
+  final OperationQueue operations;
+  final bool _ownsQueue;
+  final Future<List<String>> Function()? readPasteboard;
+  final Future<void> Function(List<String>)? writePasteboard;
+
+  /// Asks the user about name clashes (set by the UI). Without one, clashes
+  /// keep both items.
+  ClashResolver? clashResolver;
+
+  FileOperations? _fileOps;
+
+  /// Message of the last operation that threw (see `OrganizeActions`).
+  String? _lastOpError;
 
   IndexDb? _db;
   Indexer? _indexer;
@@ -97,6 +124,10 @@ class AppState extends ChangeNotifier {
     if (!_disposed) notifyListeners();
   }
 
+  void _changed() {
+    if (!_disposed) notifyListeners();
+  }
+
   /// Surfaces an error from outside the state (e.g. the preview server).
   void reportError(Object e) => _fail(e);
 
@@ -136,6 +167,7 @@ class AppState extends ChangeNotifier {
     _sub = _indexer!.changes.listen((_) => _invalidate());
     root = path;
     currentFolder = path;
+    _fileOps = fileOpsFor?.call(path);
     _clearSel();
     query = '';
     _invalidate(notify: false);
@@ -165,6 +197,7 @@ class AppState extends ChangeNotifier {
           unawaited(_scan());
         } else {
           root = currentFolder = null;
+          _fileOps = null;
           _invalidate();
         }
       }
@@ -422,6 +455,7 @@ class AppState extends ChangeNotifier {
     _sub?.cancel();
     _indexer?.dispose();
     _db?.close();
+    if (_ownsQueue) operations.dispose();
     super.dispose();
   }
 }

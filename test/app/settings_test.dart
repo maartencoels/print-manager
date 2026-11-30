@@ -50,4 +50,53 @@ void main() {
     f.writeAsStringSync('{"treeWidth":"x"}');
     expect((await Settings.load(f)).treeWidth, 240);
   });
+
+  test(
+    'save is atomic: no temp file left behind, content round-trips',
+    () async {
+      final f = File('${dir.path}/a/settings.json');
+      await Settings(rootPath: '/old').save(f);
+      await Settings(
+        rootPath: '/new',
+        projectOverrides: {'/new/p': true},
+      ).save(f);
+      expect(f.parent.listSync().map((e) => e.path.split('/').last), [
+        'settings.json',
+      ]);
+      final s = await Settings.load(f);
+      expect(s.rootPath, '/new');
+      expect(s.projectOverrides, {'/new/p': true});
+    },
+  );
+
+  group('rekeyOverrides', () {
+    const o = {'/r/P': true, '/r/P/sub': false, '/r/PX': true, '/r/Q': false};
+
+    test('exact and nested keys follow a move; unrelated keys stay', () {
+      expect(rekeyOverrides(o, {'/r/P': '/r/D/P2'}, const []), {
+        '/r/D/P2': true,
+        '/r/D/P2/sub': false,
+        '/r/PX': true,
+        '/r/Q': false,
+      });
+    });
+
+    test('trashed subtrees are dropped', () {
+      expect(rekeyOverrides(o, const {}, ['/r/P']), {
+        '/r/PX': true,
+        '/r/Q': false,
+      });
+    });
+
+    test(
+      'a key trashed by Replace is dropped, the moved one takes its place',
+      () {
+        expect(rekeyOverrides(o, {'/r/P': '/r/Q'}, ['/r/Q']), {
+          '/r/Q': true,
+          '/r/Q/sub': false,
+          '/r/PX': true,
+        });
+      },
+    );
+  });
 }
