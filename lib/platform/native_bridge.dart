@@ -15,4 +15,15 @@ class NativeBridge {
 
   Future<void> copyToPasteboard(List<String> paths) =>
       _channel.invokeMethod<void>('copyToPasteboard', {'paths': paths});
+
+  /// Moves [paths] to the macOS Trash (never a permanent delete). Throws
+  /// [PlatformException] (code `trash`, details = failed paths) if any fail.
+  Future<void> trash(List<String> paths) =>
+      _channel.invokeMethod<void>('trash', {'paths': paths});
+
+  /// File paths currently on the general pasteboard; `[]` for non-file content.
+  Future<List<String>> readPasteboardFiles() async {
+    final r = await _channel.invokeListMethod<String>('readPasteboardFiles');
+    return r ?? const [];
+  }
 }

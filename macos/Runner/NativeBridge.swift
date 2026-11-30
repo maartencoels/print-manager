@@ -39,6 +39,35 @@ enum NativeBridge {
         pb.clearContents()
         let ok = pb.writeObjects(paths.map { URL(fileURLWithPath: $0) as NSURL })
         result(ok ? nil : FlutterError(code: "pasteboard", message: "Copy failed", details: nil))
+      case "trash":
+        guard let paths = args?["paths"] as? [String] else {
+          result(FlutterError(code: "bad_args", message: "paths required", details: nil))
+          return
+        }
+        DispatchQueue.global(qos: .userInitiated).async {
+          var firstError: String?
+          var failed: [String] = []
+          for path in paths {
+            do {
+              try FileManager.default.trashItem(at: URL(fileURLWithPath: path), resultingItemURL: nil)
+            } catch {
+              if firstError == nil { firstError = error.localizedDescription }
+              failed.append(path)
+            }
+          }
+          DispatchQueue.main.async {
+            if let message = firstError {
+              result(FlutterError(code: "trash", message: message, details: failed))
+            } else {
+              result(nil)
+            }
+          }
+        }
+      case "readPasteboardFiles":
+        let urls = NSPasteboard.general.readObjects(
+          forClasses: [NSURL.self],
+          options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        result(urls.map { $0.path })
       default:
         result(FlutterMethodNotImplemented)
       }
