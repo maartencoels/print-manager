@@ -50,7 +50,7 @@ class _ResultRow extends StatelessWidget {
     final isFolder = entry.kind == FileKind.folder;
     final role = isFolder ? state.roleOf(entry.path) : FolderRole.plain;
     final isProject = role == FolderRole.project;
-    final selected = state.selection.contains(entry.path);
+    final selected = state.isSelected(entry.path);
     final root = state.root!;
     final where = isFolder ? entry.path : entry.parent;
     final rel = p.relative(where, from: root);

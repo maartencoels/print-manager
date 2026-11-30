@@ -245,6 +245,10 @@ void main() {
     await t.pump(const Duration(milliseconds: 500));
     expect(state.selection, {'/r/Cat/Proj/m1.stl', '/r/Cat/Proj/m3.stl'});
     expect(find.text('2 items selected'), findsOneWidget);
+    for (final n in ['m1.stl', 'm3.stl']) {
+      expect(_borderWidth(t, card(n)), 2);
+    }
+    expect(_borderWidth(t, card('m2.stl')), 1);
 
     await t.tap(card('m1.stl'));
     await t.pump(const Duration(milliseconds: 500));
@@ -444,4 +448,11 @@ void main() {
       await b.delete(recursive: true);
     },
   );
+}
+
+double _borderWidth(WidgetTester t, Finder card) {
+  final c = t.widget<Card>(
+    find.descendant(of: card, matching: find.byType(Card)),
+  );
+  return (c.shape! as RoundedRectangleBorder).side.width;
 }

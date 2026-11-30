@@ -80,4 +80,23 @@ void main() {
     state.toggleSelect('/r/b');
     expect(state.actionTargets, ['/r/a', '/r/b']);
   });
+
+  test('filter and include-subfolders changes clear the selection', () {
+    state.selectAll(ordered);
+    state.setFilter(GridFilter.images);
+    expect(state.selection, isEmpty);
+    state.selectAll(ordered);
+    state.setIncludeSubfolders(true);
+    expect(state.selection, isEmpty);
+  });
+
+  test('index changes drop vanished paths and a dropped anchor', () async {
+    state.toggleSelect('/r/Cat');
+    state.toggleSelect('/r/gone'); // anchor is the vanished path
+    await state.refreshAll();
+    expect(state.selection, {'/r/Cat'});
+    // Anchor was dropped, so a range falls back to a single selection.
+    state.selectRange('/r/c', ordered);
+    expect(state.selection, {'/r/c'});
+  });
 }

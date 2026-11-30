@@ -50,7 +50,11 @@ class EntryGrid extends StatelessWidget {
             _Toolbar(state: state),
             Expanded(
               child: entries.isEmpty
-                  ? const Center(child: Text('Nothing here'))
+                  ? GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: state.clearSelection,
+                      child: const Center(child: Text('Nothing here')),
+                    )
                   : GestureDetector(
                       behavior: HitTestBehavior.opaque,
                       onTap: state.clearSelection,
@@ -169,7 +173,7 @@ class _Card extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final isFolder = entry.kind == FileKind.folder;
-    final selected = state.selection.contains(entry.path);
+    final selected = state.isSelected(entry.path);
     return GestureDetector(
       key: ValueKey('card:${entry.path}'),
       onTap: () => selectWithModifiers(state, entry.path, [

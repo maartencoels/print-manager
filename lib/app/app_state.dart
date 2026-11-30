@@ -202,6 +202,7 @@ class AppState extends ChangeNotifier {
     _searchCache = null;
     _counts.clear();
     _treeKids.clear();
+    _pruneSelection();
     if (notify && !_disposed) notifyListeners();
   }
 
@@ -221,6 +222,20 @@ class AppState extends ChangeNotifier {
 
   /// What the details pane shows: the selection, else the open folder.
   String? get detailsPath => selectedPath ?? currentFolder;
+
+  /// Drops selected paths that no longer exist in the index.
+  void _pruneSelection() {
+    final db = _db;
+    if (_selection.isEmpty || db == null) return;
+    try {
+      _selection.removeWhere((p) => p != root && db.get(p) == null);
+    } catch (_) {
+      return; // index closed mid-swap
+    }
+    if (_anchor != null && !_selection.contains(_anchor)) _anchor = null;
+  }
+
+  bool isSelected(String path) => _selection.contains(path);
 
   void _clearSel() {
     _selection.clear();
@@ -281,12 +296,14 @@ class AppState extends ChangeNotifier {
 
   void setIncludeSubfolders(bool v) {
     includeSubfolders = v;
+    _clearSel();
     _gridCache = null;
     notifyListeners();
   }
 
   void setFilter(GridFilter f) {
     filter = f;
+    _clearSel();
     _gridCache = null;
     notifyListeners();
   }
