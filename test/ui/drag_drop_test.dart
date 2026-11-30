@@ -192,11 +192,6 @@ void main() {
     return g;
   }
 
-  Future<void> release(WidgetTester t, TestGesture g) async {
-    await g.up();
-    await t.pump();
-  }
-
   testWidgets('a valid hover highlights exactly the tree row or card', (
     t,
   ) async {
