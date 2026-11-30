@@ -42,11 +42,11 @@ class DragSource extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (!enabled) return child;
     final paths = !alone && state.isSelected(path)
         ? state.selection.toList()
         : [path];
     return LongPressDraggable<DragPayload>(
+      maxSimultaneousDrags: enabled ? 1 : 0,
       data: DragPayload(paths),
       dragAnchorStrategy: pointerDragAnchorStrategy,
       feedback: Material(

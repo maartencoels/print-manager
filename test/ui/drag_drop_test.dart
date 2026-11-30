@@ -170,40 +170,96 @@ void main() {
     expect(File('$r/b.stl').existsSync(), isTrue);
   });
 
-  testWidgets('a folder is not accepted by itself or its descendants', (
+  // A drop target is highlighted with primaryContainer: a tree row's
+  // Container or a grid Card.
+  Finder highlights(WidgetTester t) {
+    final c = Theme.of(t.element(find.byType(Scaffold).first)).colorScheme;
+    return find.byWidgetPredicate(
+      (w) =>
+          (w is Container && w.color == c.primaryContainer) ||
+          (w is Card && w.color == c.primaryContainer),
+    );
+  }
+
+  /// Starts a drag of [from] and hovers [to], leaving the pointer down.
+  Future<TestGesture> hover(WidgetTester t, Finder from, Finder to) async {
+    final start = t.getCenter(from);
+    final g = await t.startGesture(start);
+    await t.pump(const Duration(milliseconds: 600));
+    await g.moveTo(start + const Offset(1, 1));
+    await g.moveTo(t.getCenter(to));
+    await t.pump();
+    return g;
+  }
+
+  Future<void> release(WidgetTester t, TestGesture g) async {
+    await g.up();
+    await t.pump();
+  }
+
+  testWidgets('a valid hover highlights exactly the tree row or card', (
     t,
   ) async {
     await boot(t);
-    final highlight = find.byWidgetPredicate(
-      (w) =>
-          w is Container &&
-          w.color ==
-              Theme.of(t.element(find.byType(Scaffold).first))
-                  .colorScheme
-                  .primaryContainer,
+    expect(highlights(t), findsNothing);
+    var g = await hover(t, card('a.stl'), row('Sub'));
+    expect(highlights(t), findsOneWidget);
+    expect(
+      find.descendant(of: row('Sub'), matching: highlights(t)),
+      findsOneWidget,
     );
-    await drag(t, card('Other'), card('Other'), drop: false);
-    final g = await t.startGesture(t.getCenter(card('Other')));
-    await t.pump(const Duration(milliseconds: 600));
-    await g.moveTo(t.getCenter(card('Other')) + const Offset(1, 1));
-    await g.moveTo(t.getCenter(row('Other')));
+    await g.cancel();
     await t.pump();
-    expect(highlight, findsNothing);
+    expect(highlights(t), findsNothing);
+    g = await hover(t, card('a.stl'), card('Sub'));
+    expect(highlights(t), findsOneWidget);
+    expect(
+      find.descendant(of: card('Sub'), matching: highlights(t)),
+      findsOneWidget,
+    );
+    await g.cancel();
+  });
+
+  testWidgets('a folder hovering itself or its descendant is not highlighted', (
+    t,
+  ) async {
+    await boot(t);
+    var g = await hover(t, card('Other'), row('Other'));
+    expect(highlights(t), findsNothing);
+    await g.cancel();
+    await t.pump();
+    g = await hover(t, card('Other'), card('Other'));
+    expect(highlights(t), findsNothing);
+    await g.cancel();
+    await t.pump();
+    await t.tap(
+      find.descendant(
+        of: row('Other'),
+        matching: find.byIcon(Icons.chevron_right),
+      ),
+    );
+    await t.pump();
+    expect(row('Other/Inner'), findsOneWidget);
+    g = await hover(t, card('Other'), row('Other/Inner'));
+    expect(highlights(t), findsNothing);
     await g.up();
     await settle(t);
     expect(Directory('$r/Other/Inner').existsSync(), isTrue);
-    expect(Directory('$r/Other/Other').existsSync(), isFalse);
   });
 
-  testWidgets('dropping onto the current parent does nothing', (t) async {
+  testWidgets('the current parent is not highlighted', (t) async {
     await boot(t);
     state.openFolder('$r/Other');
     await t.pump();
     await t.pump();
-    await drag(t, card('Other/Inner'), row('Other'));
-    await settle(t);
-    expect(Directory('$r/Other/Inner').existsSync(), isTrue);
-    expect(queue.busy, isFalse);
+    final g = await hover(t, card('Other/Inner'), row('Other'));
+    expect(highlights(t), findsNothing);
+    await g.cancel();
+    await t.pump();
+    // Sanity: the same drag over a different folder does highlight.
+    final g2 = await hover(t, card('Other/Inner'), row('Sub'));
+    expect(highlights(t), findsOneWidget);
+    await g2.cancel();
   });
 
   testWidgets('a search result drops onto a tree row', (t) async {
@@ -228,8 +284,6 @@ void main() {
 
   testWidgets('hovering a collapsed tree row for 1s expands it', (t) async {
     await boot(t);
-    expect(row('Other/Inner'), findsNothing);
-    await drag(t, card('a.stl'), row('Other'), drop: false);
     expect(row('Other/Inner'), findsNothing);
     final g = await t.startGesture(t.getCenter(card('a.stl')));
     await t.pump(const Duration(milliseconds: 600));

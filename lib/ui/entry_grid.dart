@@ -281,7 +281,7 @@ class _Card extends StatelessWidget {
         ),
       ),
     );
-    final draggable = DragSource(
+    return DragSource(
       state: state,
       path: entry.path,
       feedback: feedback,
@@ -294,6 +294,5 @@ class _Card extends StatelessWidget {
             )
           : card(false),
     );
-    return draggable;
   }
 }
