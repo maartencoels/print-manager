@@ -211,6 +211,81 @@ void main() {
       await settle(t);
       expect(File('$r/a.stl').existsSync(), isTrue);
     });
+
+    Finder renameInput() => find.descendant(
+      of: find.byType(RenameField),
+      matching: find.byType(TextField),
+    );
+
+    Future<void> startRenaming(WidgetTester t) async {
+      state.select('$r/a.stl');
+      state.startRename('$r/a.stl');
+      await t.pump();
+      await t.pump();
+      expect(renameInput(), findsOneWidget);
+    }
+
+    testWidgets('Enter in the rename field is left to the text field', (
+      t,
+    ) async {
+      await boot(t);
+      await startRenaming(t);
+      expect(await t.sendKeyEvent(LogicalKeyboardKey.enter), isFalse);
+      await t.pump();
+      expect(find.byType(RenameField), findsOneWidget);
+    });
+
+    testWidgets('Cmd+V in the rename field pastes text, not files', (t) async {
+      await boot(t);
+      t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async => switch (call.method) {
+          'Clipboard.getData' => {'text': 'pasted'},
+          'Clipboard.hasStrings' => {'value': true},
+          _ => null,
+        },
+      );
+      addTearDown(
+        () => t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          null,
+        ),
+      );
+      pasteboard = ['$r/Sub/c.stl'];
+      await startRenaming(t);
+      await chord(t, LogicalKeyboardKey.keyV, meta: true);
+      await settle(t);
+      expect(
+        t.widget<TextField>(renameInput()).controller!.text,
+        startsWith('pasted'),
+      );
+      expect(File('$r/c.stl').existsSync(), isFalse);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+    testWidgets('Cmd+Backspace while renaming does not trash', (t) async {
+      await boot(t);
+      await startRenaming(t);
+      await t.runAsync(
+        () => chord(t, LogicalKeyboardKey.backspace, meta: true),
+      );
+      await settle(t);
+      expect(File('$r/a.stl').existsSync(), isTrue);
+      expect(trashDir.listSync(), isEmpty);
+    });
+
+    testWidgets('Cmd+A in the search field selects its text', (t) async {
+      await boot(t);
+      final search = find.byType(TextField).first;
+      await t.tap(search);
+      await t.pump();
+      await t.enterText(search, 'hello');
+      final c = t.widget<TextField>(search).controller!;
+      c.selection = const TextSelection.collapsed(offset: 2);
+      await t.pump();
+      await chord(t, LogicalKeyboardKey.keyA, meta: true);
+      expect(c.selection, const TextSelection(baseOffset: 0, extentOffset: 5));
+      expect(state.selection, isEmpty);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
   });
 
   group('rename', () {

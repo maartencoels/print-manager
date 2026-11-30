@@ -125,10 +125,93 @@ class _BrowserScreenState extends State<BrowserScreen> {
 
   bool get _searching => state.query.trim().isNotEmpty;
 
-  /// Wraps a shortcut action so it is skipped while typing.
-  VoidCallback _unlessTyping(VoidCallback f) => () {
-    if (!_typing) f();
-  };
+  /// Screen shortcuts. Those with `whileTyping: false` are not handled at all
+  /// while a text field has focus, so the key reaches the field (⌘A/⌘C/⌘V
+  /// edit text, Enter commits a rename).
+  late final List<({SingleActivator key, bool whileTyping, VoidCallback run})>
+  _bindings = [
+    (
+      key: const SingleActivator(LogicalKeyboardKey.keyF, meta: true),
+      whileTyping: true,
+      run: () => _focus.requestFocus(),
+    ),
+    (
+      key: const SingleActivator(LogicalKeyboardKey.escape),
+      whileTyping: true,
+      run: () {
+        if (_controller.text.isNotEmpty || state.query.isNotEmpty) _clear();
+      },
+    ),
+    (
+      key: const SingleActivator(LogicalKeyboardKey.keyA, meta: true),
+      whileTyping: false,
+      run: () => state.selectAll([
+        if (!_searching)
+          for (final e in state.gridEntries) e.path
+        else
+          for (final h in state.searchResults) h.path,
+      ]),
+    ),
+    (
+      key: const SingleActivator(LogicalKeyboardKey.keyC, meta: true),
+      whileTyping: false,
+      run: () => state.copySelection(),
+    ),
+    (
+      key: const SingleActivator(LogicalKeyboardKey.keyV, meta: true),
+      whileTyping: false,
+      run: () {
+        if (!_searching) state.paste();
+      },
+    ),
+    (
+      key: const SingleActivator(
+        LogicalKeyboardKey.keyV,
+        meta: true,
+        alt: true,
+      ),
+      whileTyping: false,
+      run: () {
+        if (!_searching) state.paste(move: true);
+      },
+    ),
+    (
+      key: const SingleActivator(LogicalKeyboardKey.backspace, meta: true),
+      whileTyping: false,
+      run: () => state.trashSelection(),
+    ),
+    (
+      key: const SingleActivator(
+        LogicalKeyboardKey.keyN,
+        meta: true,
+        shift: true,
+      ),
+      whileTyping: false,
+      run: () {
+        if (!_searching) state.newFolderAndRename();
+      },
+    ),
+    (
+      key: const SingleActivator(LogicalKeyboardKey.enter),
+      whileTyping: false,
+      run: () {
+        final sel = state.selectedPath;
+        if (!_searching && sel != null && sel != state.root) {
+          state.startRename(sel);
+        }
+      },
+    ),
+  ];
+
+  KeyEventResult _onKey(FocusNode node, KeyEvent event) {
+    for (final b in _bindings) {
+      if (!b.key.accepts(event, HardwareKeyboard.instance)) continue;
+      if (!b.whileTyping && _typing) return KeyEventResult.ignored;
+      b.run();
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
 
   /// When the field gives up focus and nothing else takes it, hand focus to
   /// the screen node so Cmd+F and Esc keep working.
@@ -191,148 +274,99 @@ class _BrowserScreenState extends State<BrowserScreen> {
       listenable: state,
       builder: (context, _) {
         if (state.root == null) return _ChooseRoot(state, pickDirectory);
-        return CallbackShortcuts(
-          bindings: {
-            const SingleActivator(LogicalKeyboardKey.keyF, meta: true):
-                _focus.requestFocus,
-            const SingleActivator(LogicalKeyboardKey.keyA, meta: true): () {
-              if (_focus.hasFocus) return;
-              state.selectAll([
-                if (state.query.trim().isEmpty)
-                  for (final e in state.gridEntries) e.path
-                else
-                  for (final h in state.searchResults) h.path,
-              ]);
-            },
-            const SingleActivator(LogicalKeyboardKey.keyC, meta: true):
-                _unlessTyping(state.copySelection),
-            const SingleActivator(
-              LogicalKeyboardKey.keyV,
-              meta: true,
-            ): _unlessTyping(() {
-              if (!_searching) state.paste();
-            }),
-            const SingleActivator(
-              LogicalKeyboardKey.keyV,
-              meta: true,
-              alt: true,
-            ): _unlessTyping(() {
-              if (!_searching) state.paste(move: true);
-            }),
-            const SingleActivator(LogicalKeyboardKey.backspace, meta: true):
-                _unlessTyping(state.trashSelection),
-            const SingleActivator(
-              LogicalKeyboardKey.keyN,
-              meta: true,
-              shift: true,
-            ): _unlessTyping(() {
-              if (!_searching) state.newFolderAndRename();
-            }),
-            const SingleActivator(LogicalKeyboardKey.enter): _unlessTyping(() {
-              final sel = state.selectedPath;
-              if (!_searching && sel != null && sel != state.root) {
-                state.startRename(sel);
-              }
-            }),
-            const SingleActivator(LogicalKeyboardKey.escape): () {
-              if (_controller.text.isNotEmpty || state.query.isNotEmpty) {
-                _clear();
-              }
-            },
-          },
-          child: Focus(
-            focusNode: _screenFocus,
-            autofocus: true,
-            child: Scaffold(
-              body: Column(
-                children: [
-                  _TopBar(
-                    state: state,
-                    controller: _controller,
-                    focusNode: _focus,
-                    onChanged: _onChanged,
-                    pickDirectory: pickDirectory,
+        return Focus(
+          focusNode: _screenFocus,
+          autofocus: true,
+          onKeyEvent: _onKey,
+          child: Scaffold(
+            body: Column(
+              children: [
+                _TopBar(
+                  state: state,
+                  controller: _controller,
+                  focusNode: _focus,
+                  onChanged: _onChanged,
+                  pickDirectory: pickDirectory,
+                ),
+                _ErrorBar(state: state),
+                SizedBox(
+                  height: 3,
+                  child: state.indexing
+                      ? const LinearProgressIndicator()
+                      : null,
+                ),
+                OperationBar(state: state),
+                Expanded(
+                  child: LayoutBuilder(
+                    builder: (context, box) {
+                      final total = box.maxWidth;
+                      final (tree, details) = _widths(total);
+                      return Row(
+                        children: [
+                          SizedBox(
+                            key: const ValueKey('tree-slot'),
+                            width: tree,
+                            child: FolderTree(
+                              state: state,
+                              actions: fileActions,
+                            ),
+                          ),
+                          PaneDivider(
+                            key: const ValueKey('divider-tree'),
+                            onDrag: (dx) => setState(
+                              () => _dragTree = (_dragTree ?? tree) + dx,
+                            ),
+                            onDragEnd: () => _endDrag(total),
+                          ),
+                          Expanded(
+                            child: Column(
+                              children: [
+                                ActionToolbar(
+                                  state: state,
+                                  actions: fileActions ?? FileActions(),
+                                  copyToPasteboard:
+                                      copyToPasteboard ??
+                                      NativeBridge().copyToPasteboard,
+                                ),
+                                Expanded(
+                                  child: state.query.trim().isEmpty
+                                      ? EntryGrid(
+                                          state: state,
+                                          actions: fileActions,
+                                        )
+                                      : SearchResults(
+                                          state: state,
+                                          actions: fileActions,
+                                        ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          PaneDivider(
+                            key: const ValueKey('divider-details'),
+                            onDrag: (dx) => setState(
+                              () =>
+                                  _dragDetails = (_dragDetails ?? details) - dx,
+                            ),
+                            onDragEnd: () => _endDrag(total),
+                          ),
+                          SizedBox(
+                            key: const ValueKey('details-slot'),
+                            width: details,
+                            child: DetailsPane(
+                              state: state,
+                              actions: fileActions ?? FileActions(),
+                              server: server ?? _noServer,
+                              onRetryServer: onRetryServer,
+                              previewBuilder: previewBuilder,
+                            ),
+                          ),
+                        ],
+                      );
+                    },
                   ),
-                  _ErrorBar(state: state),
-                  SizedBox(
-                    height: 3,
-                    child: state.indexing
-                        ? const LinearProgressIndicator()
-                        : null,
-                  ),
-                  OperationBar(state: state),
-                  Expanded(
-                    child: LayoutBuilder(
-                      builder: (context, box) {
-                        final total = box.maxWidth;
-                        final (tree, details) = _widths(total);
-                        return Row(
-                          children: [
-                            SizedBox(
-                              key: const ValueKey('tree-slot'),
-                              width: tree,
-                              child: FolderTree(
-                                state: state,
-                                actions: fileActions,
-                              ),
-                            ),
-                            PaneDivider(
-                              key: const ValueKey('divider-tree'),
-                              onDrag: (dx) => setState(
-                                () => _dragTree = (_dragTree ?? tree) + dx,
-                              ),
-                              onDragEnd: () => _endDrag(total),
-                            ),
-                            Expanded(
-                              child: Column(
-                                children: [
-                                  ActionToolbar(
-                                    state: state,
-                                    actions: fileActions ?? FileActions(),
-                                    copyToPasteboard:
-                                        copyToPasteboard ??
-                                        NativeBridge().copyToPasteboard,
-                                  ),
-                                  Expanded(
-                                    child: state.query.trim().isEmpty
-                                        ? EntryGrid(
-                                            state: state,
-                                            actions: fileActions,
-                                          )
-                                        : SearchResults(
-                                            state: state,
-                                            actions: fileActions,
-                                          ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            PaneDivider(
-                              key: const ValueKey('divider-details'),
-                              onDrag: (dx) => setState(
-                                () => _dragDetails =
-                                    (_dragDetails ?? details) - dx,
-                              ),
-                              onDragEnd: () => _endDrag(total),
-                            ),
-                            SizedBox(
-                              key: const ValueKey('details-slot'),
-                              width: details,
-                              child: DetailsPane(
-                                state: state,
-                                actions: fileActions ?? FileActions(),
-                                server: server ?? _noServer,
-                                onRetryServer: onRetryServer,
-                                previewBuilder: previewBuilder,
-                              ),
-                            ),
-                          ],
-                        );
-                      },
-                    ),
-                  ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
         );
