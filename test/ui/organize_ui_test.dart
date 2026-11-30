@@ -1,0 +1,455 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
+import 'package:print_browser/app/app_state.dart';
+import 'package:print_browser/app/settings.dart';
+import 'package:print_browser/core/file_kind.dart';
+import 'package:print_browser/index/index_db.dart';
+import 'package:print_browser/organize/file_operations.dart';
+import 'package:print_browser/organize/operation_queue.dart';
+import 'package:print_browser/ui/browser_screen.dart';
+import 'package:print_browser/ui/organize/clash_dialog.dart';
+import 'package:print_browser/ui/organize/operation_bar.dart';
+import 'package:print_browser/ui/organize/rename_field.dart';
+
+import '../fixtures/fakes.dart';
+import '../fixtures/fixtures.dart';
+
+void main() {
+  late Directory tree, support, trashDir;
+  late String r;
+  late IndexDb db;
+  late FakeIndexer indexer;
+  late AppState state;
+  late OperationQueue queue;
+  var booted = false;
+  late List<String> pasteboard;
+  late List<List<String>> written;
+
+  void mirror(String folder) {
+    final d = Directory(folder);
+    if (!d.existsSync()) return;
+    for (final e in d.listSync()) {
+      db.upsert(rec(e.path, e is Directory ? FileKind.folder : FileKind.stl));
+    }
+  }
+
+  Future<void> fakeTrash(List<String> paths) async {
+    for (final path in paths) {
+      final dest = p.join(trashDir.path, '${trashDir.listSync().length}');
+      FileSystemEntity.isDirectorySync(path)
+          ? Directory(path).renameSync(dest)
+          : File(path).renameSync(dest);
+    }
+  }
+
+  Future<void> boot(WidgetTester t) async {
+    booted = true;
+    await t.runAsync(() async {
+      tree = await makeTree({'a.stl': 'a', 'b.stl': 'b', 'Sub/c.stl': 'c'});
+      support = await Directory.systemTemp.createTemp('pb_support');
+      trashDir = await Directory.systemTemp.createTemp('pb_trash');
+      r = tree.resolveSymbolicLinksSync();
+      db = IndexDb.memory(root: r);
+      indexer = FakeIndexer()..onRefresh = mirror;
+      queue = OperationQueue();
+      pasteboard = [];
+      written = [];
+      state = AppState(
+        settings: Settings(),
+        settingsFile: File('${support.path}/settings.json'),
+        openIndex: (root, {previousRoot}) => (db: db, indexer: indexer),
+        fileOpsFor: (root) => FileOperations(root: root, trash: fakeTrash),
+        queue: queue,
+        readPasteboard: () async => pasteboard,
+        writePasteboard: (ps) async => written.add(ps),
+      );
+      await state.chooseRoot(r);
+      mirror(r);
+      mirror('$r/Sub');
+      await pumpEventQueue();
+    });
+    state.openFolder(r);
+    await t.binding.setSurfaceSize(const Size(1400, 900));
+    await t.pumpWidget(
+      MaterialApp(
+        home: BrowserScreen(state: state, fileActions: FakeActions()),
+      ),
+    );
+    await t.pump();
+    await t.pump();
+  }
+
+  setUp(() => booted = false);
+
+  tearDown(() async {
+    if (!booted) return;
+    state.dispose();
+    queue.dispose();
+    for (final d in [tree, support, trashDir]) {
+      if (d.existsSync()) d.deleteSync(recursive: true);
+    }
+  });
+
+  Future<void> chord(
+    WidgetTester t,
+    LogicalKeyboardKey key, {
+    bool meta = false,
+    bool alt = false,
+    bool shift = false,
+  }) async {
+    if (meta) await t.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+    if (alt) await t.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+    if (shift) await t.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await t.sendKeyDownEvent(key);
+    await t.sendKeyUpEvent(key);
+    if (shift) await t.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    if (alt) await t.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+    if (meta) await t.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+    await t.pump();
+  }
+
+  Future<void> settle(WidgetTester t) async {
+    for (var i = 0; i < 10; i++) {
+      await t.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await t.pump();
+    }
+  }
+
+  group('shortcuts', () {
+    testWidgets('Cmd+C copies the selection to the pasteboard', (t) async {
+      await boot(t);
+      state.select('$r/a.stl');
+      await t.pump();
+      await t.runAsync(() => chord(t, LogicalKeyboardKey.keyC, meta: true));
+      await settle(t);
+      expect(written, [
+        ['$r/a.stl'],
+      ]);
+    });
+
+    testWidgets('Cmd+V pastes and Opt+Cmd+V moves', (t) async {
+      await boot(t);
+      late String out;
+      await t.runAsync(() async {
+        final o = await makeTree({'x.stl': 'x', 'y.stl': 'y'});
+        out = o.resolveSymbolicLinksSync();
+      });
+      pasteboard = ['$out/x.stl'];
+      await chord(t, LogicalKeyboardKey.keyV, meta: true);
+      await settle(t);
+      expect(File('$r/x.stl').existsSync(), isTrue);
+      expect(File('$out/x.stl').existsSync(), isTrue);
+
+      pasteboard = ['$r/Sub/c.stl'];
+      await chord(t, LogicalKeyboardKey.keyV, meta: true, alt: true);
+      await settle(t);
+      expect(File('$r/c.stl').existsSync(), isTrue);
+      expect(File('$r/Sub/c.stl').existsSync(), isFalse);
+    });
+
+    testWidgets('Cmd+Backspace trashes the selection', (t) async {
+      await boot(t);
+      state.select('$r/a.stl');
+      await t.pump();
+      await chord(t, LogicalKeyboardKey.backspace, meta: true);
+      await settle(t);
+      expect(File('$r/a.stl').existsSync(), isFalse);
+      expect(trashDir.listSync(), hasLength(1));
+    });
+
+    testWidgets('Shift+Cmd+N creates a folder and opens rename', (t) async {
+      await boot(t);
+      await chord(t, LogicalKeyboardKey.keyN, meta: true, shift: true);
+      await settle(t);
+      await t.pump();
+      expect(Directory('$r/untitled folder').existsSync(), isTrue);
+      final field = find.byType(RenameField);
+      expect(field, findsOneWidget);
+      expect(
+        t
+            .widget<TextField>(
+              find.descendant(of: field, matching: find.byType(TextField)),
+            )
+            .controller!
+            .text,
+        'untitled folder',
+      );
+    });
+
+    testWidgets('Enter renames only a single selection', (t) async {
+      await boot(t);
+      state.selectAll(['$r/a.stl', '$r/b.stl']);
+      await t.pump();
+      await chord(t, LogicalKeyboardKey.enter);
+      expect(find.byType(RenameField), findsNothing);
+      state.select('$r/a.stl');
+      await t.pump();
+      await chord(t, LogicalKeyboardKey.enter);
+      expect(find.byType(RenameField), findsOneWidget);
+    });
+
+    testWidgets('shortcuts are ignored while the search field has focus', (
+      t,
+    ) async {
+      await boot(t);
+      state.select('$r/a.stl');
+      await t.tap(find.byType(TextField).first);
+      await t.pump();
+      await chord(t, LogicalKeyboardKey.enter);
+      expect(find.byType(RenameField), findsNothing);
+      await t.runAsync(
+        () => chord(t, LogicalKeyboardKey.backspace, meta: true),
+      );
+      await settle(t);
+      expect(File('$r/a.stl').existsSync(), isTrue);
+    });
+  });
+
+  group('rename', () {
+    testWidgets('selects the name without extension; Enter commits', (t) async {
+      await boot(t);
+      state.select('$r/a.stl');
+      state.startRename('$r/a.stl');
+      await t.pump();
+      await t.pump();
+      final tf = t.widget<TextField>(
+        find.descendant(
+          of: find.byType(RenameField),
+          matching: find.byType(TextField),
+        ),
+      );
+      expect(
+        tf.controller!.selection,
+        const TextSelection(baseOffset: 0, extentOffset: 1),
+      );
+      await t.enterText(
+        find.byType(RenameField).evaluate().isEmpty
+            ? find.byType(TextField)
+            : find.descendant(
+                of: find.byType(RenameField),
+                matching: find.byType(TextField),
+              ),
+        'z.stl',
+      );
+      await t.testTextInput.receiveAction(TextInputAction.done);
+      await settle(t);
+      await t.pump();
+      expect(File('$r/z.stl').existsSync(), isTrue);
+      expect(File('$r/a.stl').existsSync(), isFalse);
+      expect(state.renamingPath, isNull);
+    });
+
+    testWidgets('Esc cancels', (t) async {
+      await boot(t);
+      state.select('$r/a.stl');
+      state.startRename('$r/a.stl');
+      await t.pump();
+      await t.pump();
+      await t.sendKeyEvent(LogicalKeyboardKey.escape);
+      await t.pump();
+      expect(find.byType(RenameField), findsNothing);
+      expect(File('$r/a.stl').existsSync(), isTrue);
+    });
+
+    testWidgets('invalid and clashing names show a message and stay open', (
+      t,
+    ) async {
+      await boot(t);
+      state.select('$r/a.stl');
+      state.startRename('$r/a.stl');
+      await t.pump();
+      await t.pump();
+      final input = find.descendant(
+        of: find.byType(RenameField),
+        matching: find.byType(TextField),
+      );
+      await t.enterText(input, 'x/y');
+      await t.testTextInput.receiveAction(TextInputAction.done);
+      await settle(t);
+      expect(find.text('Name can’t contain “/”'), findsOneWidget);
+      await t.enterText(input, 'b.stl');
+      await t.testTextInput.receiveAction(TextInputAction.done);
+      await settle(t);
+      await t.pump();
+      expect(find.byType(RenameField), findsOneWidget);
+      expect(find.textContaining('already exists'), findsOneWidget);
+      expect(state.lastError, isNull);
+      expect(File('$r/a.stl').existsSync(), isTrue);
+    });
+  });
+
+  group('clash dialog', () {
+    Future<void> open(
+      WidgetTester t,
+      void Function(({ClashAction action, bool applyToAll})) done, {
+      bool more = true,
+    }) async {
+      await t.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (c) => TextButton(
+              onPressed: () async => done(
+                await showClashDialog(c, 'a.stl', isFolder: false, more: more),
+              ),
+              child: const Text('go'),
+            ),
+          ),
+        ),
+      );
+      await t.tap(find.text('go'));
+      await t.pumpAndSettle();
+    }
+
+    testWidgets('returns the tapped choice and apply-to-all', (t) async {
+      ({ClashAction action, bool applyToAll})? got;
+      await open(t, (v) => got = v);
+      expect(
+        find.text('An item named “a.stl” already exists in this location.'),
+        findsOneWidget,
+      );
+      await t.tap(find.byKey(const ValueKey('clash-all')));
+      await t.tap(find.byKey(const ValueKey('clash-replace')));
+      await t.pumpAndSettle();
+      expect(got, (action: ClashAction.replace, applyToAll: true));
+    });
+
+    testWidgets('no checkbox without more; Keep Both and Skip', (t) async {
+      ({ClashAction action, bool applyToAll})? got;
+      await open(t, (v) => got = v, more: false);
+      expect(find.byKey(const ValueKey('clash-all')), findsNothing);
+      await t.tap(find.byKey(const ValueKey('clash-keep')));
+      await t.pumpAndSettle();
+      expect(got, (action: ClashAction.keepBoth, applyToAll: false));
+      await open(t, (v) => got = v, more: false);
+      await t.tap(find.byKey(const ValueKey('clash-skip')));
+      await t.pumpAndSettle();
+      expect(got!.action, ClashAction.skip);
+    });
+  });
+
+  group('operation bar', () {
+    testWidgets('shows label, progress, waiting and Cancel for copies', (
+      t,
+    ) async {
+      final q = OperationQueue();
+      final st = AppState(
+        settings: Settings(),
+        settingsFile: File('/nonexistent/s.json'),
+        openIndex: (root, {previousRoot}) => throw UnimplementedError(),
+        queue: q,
+      );
+      addTearDown(() {
+        st.dispose();
+        q.dispose();
+      });
+      await t.pumpWidget(
+        MaterialApp(
+          home: Scaffold(body: OperationBar(state: st)),
+        ),
+      );
+      expect(find.byKey(const ValueKey('op-cancel')), findsNothing);
+
+      late void Function(OpProgress) report;
+      final gate = Completer<OpResult>();
+      q.run('Copying', (c, onP) {
+        report = onP;
+        return gate.future;
+      });
+      q.run('Moving', (c, onP) async => OpResult());
+      await t.pump();
+      report(const OpProgress(3, 12, '/x/name.stl'));
+      await t.pump();
+      expect(find.text('Copying 3 of 12 — name.stl'), findsOneWidget);
+      expect(find.text('+1 waiting'), findsOneWidget);
+      await t.tap(find.byKey(const ValueKey('op-cancel')));
+      // cancelCurrent flips the token of the running job.
+      gate.complete(OpResult());
+      await t.pump();
+      await t.pump();
+    });
+
+    testWidgets('no Cancel for non-copy operations', (t) async {
+      final q = OperationQueue();
+      final st = AppState(
+        settings: Settings(),
+        settingsFile: File('/nonexistent/s.json'),
+        openIndex: (root, {previousRoot}) => throw UnimplementedError(),
+        queue: q,
+      );
+      addTearDown(() {
+        st.dispose();
+        q.dispose();
+      });
+      await t.pumpWidget(
+        MaterialApp(
+          home: Scaffold(body: OperationBar(state: st)),
+        ),
+      );
+      final gate = Completer<OpResult>();
+      q.run('Moving to Trash', (c, onP) => gate.future);
+      await t.pump();
+      expect(find.text('Moving to Trash…'), findsOneWidget);
+      expect(find.byKey(const ValueKey('op-cancel')), findsNothing);
+      gate.complete(OpResult());
+      await t.pump();
+    });
+  });
+
+  group('toolbar', () {
+    testWidgets(
+      'paste follows pasteboard and search view; others follow selection',
+      (t) async {
+        await boot(t);
+        bool enabled(String k) =>
+            t.widget<IconButton>(find.byKey(ValueKey(k))).onPressed != null;
+        expect(enabled('action-paste'), isFalse);
+        expect(enabled('action-new-folder'), isTrue);
+        expect(enabled('action-rename'), isFalse);
+        expect(enabled('action-trash'), isFalse);
+
+        pasteboard = ['$r/a.stl'];
+        await t.runAsync(state.refreshPasteboard);
+        await t.pump();
+        expect(enabled('action-paste'), isTrue);
+
+        state.select('$r/a.stl');
+        await t.pump();
+        expect(enabled('action-rename'), isTrue);
+        expect(enabled('action-trash'), isTrue);
+        state.selectAll(['$r/a.stl', '$r/b.stl']);
+        await t.pump();
+        expect(enabled('action-rename'), isFalse);
+        expect(enabled('action-trash'), isTrue);
+
+        state.setQuery('a');
+        await t.pump();
+        expect(enabled('action-paste'), isFalse);
+        expect(enabled('action-new-folder'), isFalse);
+        expect(enabled('action-rename'), isFalse);
+      },
+    );
+
+    testWidgets('Cancel calls cancelCurrent via the screen bar', (t) async {
+      await boot(t);
+      late CancelToken token;
+      final gate = Completer<OpResult>();
+      queue.run('Copying', (c, onP) {
+        token = c;
+        return gate.future;
+      });
+      await settle(t);
+      await t.tap(find.byKey(const ValueKey('op-cancel')));
+      expect(token.cancelled, isTrue);
+      gate.complete(OpResult());
+      await t.pump();
+      await t.pump();
+    });
+  });
+}

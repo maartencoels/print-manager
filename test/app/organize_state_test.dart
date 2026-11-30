@@ -245,7 +245,7 @@ void main() {
     await setUpState({'a.stl': 'a', 'b.stl': 'b'});
     final msg = await state.renameItem('$r/a.stl', 'b.stl');
     expect(msg, '“b.stl” already exists');
-    expect(state.lastError, 'Couldn’t rename 1 item: “b.stl” already exists');
+    expect(state.lastError, isNull); // rename shows its message inline
     expect(exists('$r/a.stl'), isTrue);
 
     state.dismissError();

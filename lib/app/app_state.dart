@@ -67,6 +67,36 @@ class AppState extends ChangeNotifier {
 
   FileOperations? _fileOps;
 
+  /// The item whose card shows the inline rename field.
+  String? renamingPath;
+
+  void startRename(String path) {
+    renamingPath = path;
+    notifyListeners();
+  }
+
+  void endRename() {
+    if (renamingPath == null) return;
+    renamingPath = null;
+    notifyListeners();
+  }
+
+  /// Whether the pasteboard held files at the last [refreshPasteboard].
+  bool pasteboardHasFiles = false;
+
+  Future<void> refreshPasteboard() async {
+    final read = readPasteboard;
+    var has = false;
+    if (read != null) {
+      try {
+        has = (await read()).isNotEmpty;
+      } catch (_) {}
+    }
+    if (_disposed || has == pasteboardHasFiles) return;
+    pasteboardHasFiles = has;
+    notifyListeners();
+  }
+
   /// Message of the last operation that threw (see `OrganizeActions`).
   String? _lastOpError;
 

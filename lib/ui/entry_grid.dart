@@ -7,6 +7,7 @@ import '../app/app_state.dart';
 import '../core/file_kind.dart';
 import '../index/records.dart';
 import '../library/project_detection.dart';
+import 'organize/rename_field.dart';
 
 IconData iconForKind(FileKind k) => switch (k) {
   FileKind.folder => Icons.folder,
@@ -203,11 +204,20 @@ class _Card extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    entry.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
+                  if (state.renamingPath == entry.path)
+                    RenameField(
+                      key: ValueKey('rename:${entry.path}'),
+                      state: state,
+                      path: entry.path,
+                      name: entry.name,
+                      isFolder: isFolder,
+                    )
+                  else
+                    Text(
+                      entry.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   if (isFolder)
                     Text(
                       fileCountLabel(state.fileCount(entry.path)),

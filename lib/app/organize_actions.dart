@@ -33,6 +33,7 @@ extension OrganizeActions on AppState {
     if (root == null || write == null || targets.isEmpty) return;
     try {
       await write(targets);
+      await refreshPasteboard();
     } catch (e) {
       _fail('Couldn’t copy: $e');
     }
@@ -88,14 +89,15 @@ extension OrganizeActions on AppState {
     );
   }
 
-  /// Renames [path]; returns the error message, or null on success (or when
-  /// there is no root).
+  /// Renames [path]; returns the error message (for the inline field, not
+  /// [lastError]), or null on success (or when there is no root).
   Future<String?> renameItem(String path, String newName) async {
     final res = await _runOp(
       'rename',
       'Renaming',
       1,
       (ops, _, _) => ops.rename(path, newName),
+      report: false,
     );
     if (res == null) return _lastOpError;
     return res.ok ? null : res.errors.first.message;
@@ -113,6 +115,12 @@ extension OrganizeActions on AppState {
       (ops, _, _) => ops.newFolder(dir),
     );
     return res == null || res.created.isEmpty ? null : res.created.first;
+  }
+
+  /// ⇧⌘N / New Folder: creates the folder, then opens inline rename on it.
+  Future<void> newFolderAndRename() async {
+    final path = await newFolder();
+    if (path != null) startRename(path);
   }
 
   Future<({ClashAction action, bool applyToAll})> _resolveClash(
@@ -142,8 +150,9 @@ extension OrganizeActions on AppState {
       CancelToken cancel,
       void Function(OpProgress) onProgress,
     )
-    job,
-  ) async {
+    job, {
+    bool report = true,
+  }) async {
     final ops = _fileOps;
     final r = root;
     _lastOpError = null;
@@ -159,11 +168,11 @@ extension OrganizeActions on AppState {
     if (_disposed) return res;
     final result = res;
     if (result == null) {
-      _reportErrors(verb, count, _lastOpError ?? 'Unknown error');
+      if (report) _reportErrors(verb, count, _lastOpError ?? 'Unknown error');
       return null;
     }
     if (root == r && identical(_fileOps, ops)) await _afterOp(result, r);
-    if (!result.ok) {
+    if (!result.ok && report) {
       _reportErrors(verb, result.errors.length, result.errors.first.message);
     }
     return result;

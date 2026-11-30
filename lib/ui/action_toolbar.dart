@@ -6,7 +6,7 @@ import '../platform/file_actions.dart';
 typedef CopyToPasteboard = Future<void> Function(List<String> paths);
 
 /// Open / Show in Finder / Copy for [AppState.actionTargets]. Acts on the path only; needs no index record.
-class ActionToolbar extends StatelessWidget {
+class ActionToolbar extends StatefulWidget {
   const ActionToolbar({
     super.key,
     required this.state,
@@ -17,6 +17,36 @@ class ActionToolbar extends StatelessWidget {
   final AppState state;
   final FileActions actions;
   final CopyToPasteboard copyToPasteboard;
+
+  @override
+  State<ActionToolbar> createState() => _ActionToolbarState();
+}
+
+class _ActionToolbarState extends State<ActionToolbar>
+    with WidgetsBindingObserver {
+  AppState get state => widget.state;
+  FileActions get actions => widget.actions;
+  CopyToPasteboard get copyToPasteboard => widget.copyToPasteboard;
+
+  // The pasteboard is read on build and whenever the app regains focus,
+  // not on every state change.
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    state.refreshPasteboard();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState s) {
+    if (s == AppLifecycleState.resumed) state.refreshPasteboard();
+  }
 
   Future<void> _guard(
     BuildContext context,
@@ -44,12 +74,13 @@ class ActionToolbar extends StatelessWidget {
         final targets = state.actionTargets;
         VoidCallback? on(Future<void> Function(List<String>) f) =>
             targets.isEmpty ? null : () => _guard(context, () => f(targets));
+        final searching = state.query.trim().isNotEmpty;
+        final sel = state.selection.where((s) => s != state.root).toList();
         return Align(
           alignment: Alignment.centerLeft,
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 4),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
+            child: Wrap(
               children: [
                 IconButton(
                   key: const ValueKey('action-open'),
@@ -76,6 +107,34 @@ class ActionToolbar extends StatelessWidget {
                   tooltip: 'Copy',
                   icon: const Icon(Icons.copy),
                   onPressed: on(copyToPasteboard),
+                ),
+                IconButton(
+                  key: const ValueKey('action-paste'),
+                  tooltip: 'Paste',
+                  icon: const Icon(Icons.content_paste),
+                  onPressed: searching || !state.pasteboardHasFiles
+                      ? null
+                      : () => state.paste(),
+                ),
+                IconButton(
+                  key: const ValueKey('action-new-folder'),
+                  tooltip: 'New Folder',
+                  icon: const Icon(Icons.create_new_folder_outlined),
+                  onPressed: searching ? null : state.newFolderAndRename,
+                ),
+                IconButton(
+                  key: const ValueKey('action-rename'),
+                  tooltip: 'Rename',
+                  icon: const Icon(Icons.drive_file_rename_outline),
+                  onPressed: searching || sel.length != 1
+                      ? null
+                      : () => state.startRename(sel.first),
+                ),
+                IconButton(
+                  key: const ValueKey('action-trash'),
+                  tooltip: 'Move to Trash',
+                  icon: const Icon(Icons.delete_outline),
+                  onPressed: sel.isEmpty ? null : state.trashSelection,
                 ),
               ],
             ),

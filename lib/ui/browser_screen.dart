@@ -14,6 +14,8 @@ import 'details_pane.dart';
 import 'entry_grid.dart';
 import 'previews/web_preview.dart';
 import 'folder_tree.dart';
+import 'organize/clash_dialog.dart';
+import 'organize/operation_bar.dart';
 import 'pane_divider.dart';
 import 'search_results.dart';
 
@@ -70,12 +72,17 @@ class _BrowserScreenState extends State<BrowserScreen> {
   void initState() {
     super.initState();
     state.addListener(_syncField);
+    state.addListener(_syncRenaming);
+    state.clashResolver = (name, {required isFolder, required more}) =>
+        showClashDialog(context, name, isFolder: isFolder, more: more);
     _focus.addListener(_reclaimFocus);
   }
 
   @override
   void dispose() {
     state.removeListener(_syncField);
+    state.removeListener(_syncRenaming);
+    state.clashResolver = null;
     _timer?.cancel();
     _controller.dispose();
     _focus.removeListener(_reclaimFocus);
@@ -93,6 +100,35 @@ class _BrowserScreenState extends State<BrowserScreen> {
       _controller.clear();
     }
   }
+
+  String? _wasRenaming;
+
+  /// Hands focus back to the screen when inline rename closes, so shortcuts
+  /// keep working.
+  void _syncRenaming() {
+    final now = state.renamingPath;
+    if (_wasRenaming != null && now == null && !_focus.hasFocus) {
+      _screenFocus.requestFocus();
+    }
+    _wasRenaming = now;
+  }
+
+  /// True while a text field (search or inline rename) has focus; organizer
+  /// shortcuts must not steal its keys.
+  bool get _typing {
+    if (_focus.hasFocus) return true;
+    final ctx = FocusManager.instance.primaryFocus?.context;
+    return ctx != null &&
+        (ctx.widget is EditableText ||
+            ctx.findAncestorWidgetOfExactType<EditableText>() != null);
+  }
+
+  bool get _searching => state.query.trim().isNotEmpty;
+
+  /// Wraps a shortcut action so it is skipped while typing.
+  VoidCallback _unlessTyping(VoidCallback f) => () {
+    if (!_typing) f();
+  };
 
   /// When the field gives up focus and nothing else takes it, hand focus to
   /// the screen node so Cmd+F and Esc keep working.
@@ -168,6 +204,36 @@ class _BrowserScreenState extends State<BrowserScreen> {
                   for (final h in state.searchResults) h.path,
               ]);
             },
+            const SingleActivator(LogicalKeyboardKey.keyC, meta: true):
+                _unlessTyping(state.copySelection),
+            const SingleActivator(
+              LogicalKeyboardKey.keyV,
+              meta: true,
+            ): _unlessTyping(() {
+              if (!_searching) state.paste();
+            }),
+            const SingleActivator(
+              LogicalKeyboardKey.keyV,
+              meta: true,
+              alt: true,
+            ): _unlessTyping(() {
+              if (!_searching) state.paste(move: true);
+            }),
+            const SingleActivator(LogicalKeyboardKey.backspace, meta: true):
+                _unlessTyping(state.trashSelection),
+            const SingleActivator(
+              LogicalKeyboardKey.keyN,
+              meta: true,
+              shift: true,
+            ): _unlessTyping(() {
+              if (!_searching) state.newFolderAndRename();
+            }),
+            const SingleActivator(LogicalKeyboardKey.enter): _unlessTyping(() {
+              final sel = state.selectedPath;
+              if (!_searching && sel != null && sel != state.root) {
+                state.startRename(sel);
+              }
+            }),
             const SingleActivator(LogicalKeyboardKey.escape): () {
               if (_controller.text.isNotEmpty || state.query.isNotEmpty) {
                 _clear();
@@ -194,6 +260,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
                         ? const LinearProgressIndicator()
                         : null,
                   ),
+                  OperationBar(state: state),
                   Expanded(
                     child: LayoutBuilder(
                       builder: (context, box) {

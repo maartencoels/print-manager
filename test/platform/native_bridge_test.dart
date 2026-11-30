@@ -33,10 +33,7 @@ void main() {
 
   test('trash propagates PlatformException', () async {
     mock((_) async => throw PlatformException(code: 'trash', message: 'x'));
-    expect(
-      NativeBridge().trash(['/a']),
-      throwsA(isA<PlatformException>()),
-    );
+    expect(NativeBridge().trash(['/a']), throwsA(isA<PlatformException>()));
   });
 
   test('trash is assignable to Trasher', () {
