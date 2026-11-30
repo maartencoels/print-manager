@@ -66,9 +66,13 @@ It is also an experiment in building a desktop app in Dart.
 
 ## Anti-goals (would make it a failure even if it works)
 
-- Writing anything into the user's folder in phase 1, or reorganizing it. The
-  first writes ever will be README edits in the later project-info phase, only
-  on explicit user action.
+- Writes into the user's folder are governed by the file-organizing design's
+  anti-goals and constraints
+  ([2026-11-29-file-organizing-design.md](2026-11-29-file-organizing-design.md)):
+  only on explicit user action (copy, paste, move, rename, new folder, Move to
+  Trash), never outside the root, never a silent overwrite. The scanner /
+  indexer itself still never writes below the root; file operations live in a
+  separate service.
 - Locking information into the app: anything the user adds must live in plain
   files in the folder (README.md), never only in the app's database.
 - A slow, laggy browse experience on a 2,300-file collection.
