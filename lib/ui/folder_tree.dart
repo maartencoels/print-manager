@@ -109,6 +109,7 @@ class _FolderTreeState extends State<FolderTree> {
                 target: f.path,
                 allowPaste: true,
                 allowNewFolder: true,
+                useSelection: false,
                 actions: widget.actions,
                 rename: (path) => showRenameDialog(context, widget.state, path),
               ),

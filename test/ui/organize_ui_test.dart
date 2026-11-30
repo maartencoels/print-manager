@@ -587,6 +587,32 @@ void main() {
       expect(state.renamingPath, isNull);
     });
 
+    testWidgets('tree menu leaves the selection alone when dismissed', (
+      t,
+    ) async {
+      await boot(t);
+      state.selectAll(['$r/a.stl', '$r/b.stl']);
+      await t.pump();
+      await rightClick(t, find.byKey(ValueKey('tree:$r/Sub')));
+      await t.pumpAndSettle();
+      await t.tapAt(const Offset(700, 600));
+      await t.pumpAndSettle();
+      expect(state.selection, {'$r/a.stl', '$r/b.stl'});
+    });
+
+    testWidgets('tree Move to Trash trashes only that folder', (t) async {
+      await boot(t);
+      state.selectAll(['$r/a.stl', '$r/b.stl']);
+      await t.pump();
+      await rightClick(t, find.byKey(ValueKey('tree:$r/Sub')));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Move to Trash'));
+      await settle(t);
+      expect(Directory('$r/Sub').existsSync(), isFalse);
+      expect(File('$r/a.stl').existsSync(), isTrue);
+      expect(File('$r/b.stl').existsSync(), isTrue);
+    });
+
     testWidgets('tree row Rename opens a dialog', (t) async {
       await boot(t);
       await rightClick(t, find.byKey(ValueKey('tree:$r/Sub')));

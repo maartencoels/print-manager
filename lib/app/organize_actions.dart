@@ -33,9 +33,11 @@ extension OrganizeActions on AppState {
 
   /// Puts the action targets (selection, else the open folder) on the
   /// pasteboard.
-  Future<void> copySelection() async {
+  Future<void> copySelection() => copyPaths(actionTargets);
+
+  /// Puts [targets] on the pasteboard.
+  Future<void> copyPaths(List<String> targets) async {
     final write = writePasteboard;
-    final targets = actionTargets;
     if (root == null || write == null || targets.isEmpty) return;
     try {
       await write(targets);
@@ -79,11 +81,14 @@ extension OrganizeActions on AppState {
 
   /// Moves the explicit selection to the Trash. Never falls back to the open
   /// folder, never trashes the root.
-  Future<void> trashSelection() async {
+  Future<void> trashSelection() => trashPaths(selection.toList());
+
+  /// Moves [paths] to the Trash; the root is never trashed.
+  Future<void> trashPaths(List<String> paths) async {
     final r = root;
     if (r == null) return;
     final targets = [
-      for (final s in selection)
+      for (final s in paths)
         if (!p.equals(s, r)) s,
     ];
     if (targets.isEmpty) return;

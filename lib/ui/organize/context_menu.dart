@@ -20,17 +20,27 @@ Future<void> showEntryMenu(
   required String? target,
   required bool allowPaste,
   bool allowNewFolder = false,
-  bool allowRename = true,
+  bool useSelection = true,
   FileActions? actions,
   Future<void> Function(String path)? rename,
 }) async {
   final overlayBox = Overlay.of(context).context.findRenderObject();
-  if (target != null && !state.isSelected(target)) state.select(target);
-  await state.refreshPasteboard();
+  if (useSelection && target != null && !state.isSelected(target)) {
+    state.select(target);
+  }
+  try {
+    await state.refreshPasteboard();
+  } catch (_) {
+    // Treated as no files on the pasteboard.
+  }
   if (!context.mounted) return;
   final root = state.root;
   final isRoot = target != null && root != null && p.equals(target, root);
-  final targets = target == null ? <String>[] : state.selection.toList();
+  final targets = target == null
+      ? <String>[]
+      : useSelection
+      ? state.selection.toList()
+      : [target];
   final editable = [
     for (final s in targets)
       if (root == null || !p.equals(s, root)) s,
@@ -47,7 +57,7 @@ Future<void> showEntryMenu(
     ],
     if (allowPaste)
       item(_Cmd.paste, 'Paste', enabled: state.pasteboardHasFiles),
-    if (allowRename && target != null && !isRoot && editable.length == 1)
+    if (target != null && !isRoot && editable.length == 1)
       item(_Cmd.rename, 'Rename'),
     if (allowNewFolder) item(_Cmd.newFolder, 'New Folder'),
     if (target != null && !isRoot && editable.isNotEmpty)
@@ -79,7 +89,7 @@ Future<void> showEntryMenu(
         }
       });
     case _Cmd.copy:
-      await state.copySelection();
+      await state.copyPaths(editable);
     case _Cmd.paste:
       if (dest != null) await state.pasteInto(dest);
     case _Cmd.rename:
@@ -88,7 +98,7 @@ Future<void> showEntryMenu(
     case _Cmd.newFolder:
       await state.newFolderAndRename(inFolder: target);
     case _Cmd.trash:
-      await state.trashSelection();
+      await state.trashPaths(editable);
   }
 }
 
