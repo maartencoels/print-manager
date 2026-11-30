@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:math';
 
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:path/path.dart' as p;
 
 import '../core/file_kind.dart';
@@ -50,6 +51,16 @@ class OpResult {
 
 class _Cancelled implements Exception {}
 
+/// [paths] without duplicates and without paths inside another of them (the
+/// outer item already carries them), in their original order.
+List<String> withoutNested(List<String> paths) => [
+  for (final (i, s) in paths.indexed)
+    if (!paths.indexed.any(
+      (o) => p.isWithin(o.$2, s) || (p.equals(o.$2, s) && o.$1 < i),
+    ))
+      s,
+];
+
 class FileOperations {
   FileOperations({required String root, required this.trash})
     : root = p.normalize(root);
@@ -64,6 +75,7 @@ class FileOperations {
       final os = e.osError?.message;
       return os == null || os.isEmpty ? e.message : os;
     }
+    if (e is PlatformException) return e.message ?? e.code;
     return e.toString();
   }
 
@@ -124,10 +136,10 @@ class FileOperations {
       throw ArgumentError.value(rawDest, 'destDir', 'is outside the root');
     }
     final res = OpResult();
-    final sources = [
+    final sources = withoutNested([
       for (final s in rawSources.map(p.normalize))
         if (!isHiddenName(p.basename(s))) s,
-    ];
+    ]);
     // Items that will be copied (all for copy, outside-root for move).
     bool copies(String s) => !move || !_inRoot(s);
 
@@ -460,15 +472,30 @@ class FileOperations {
       }
     }
     if (ok.isEmpty) return res;
+    final targets = withoutNested(ok);
+    // Parents are refreshed whatever happened: some items may be gone.
+    for (final path in targets) {
+      res.touched.add(p.dirname(path));
+    }
     try {
-      await trash(ok);
-      res.trashed.addAll(ok);
-      for (final path in ok) {
-        res.touched.add(p.dirname(path));
-      }
+      await trash(targets);
+      res.trashed.addAll(targets);
     } catch (e) {
-      for (final path in ok) {
-        res.errors.add((path: path, message: _msg(e)));
+      // The native bridge lists the paths that failed; the others are gone.
+      final details = e is PlatformException ? e.details : null;
+      final failed = details is List
+          ? {
+              for (final d in details)
+                if (d is String) p.normalize(d),
+            }
+          : const <String>{};
+      for (final path in targets) {
+        // An exception without a usable list means every item failed.
+        if (failed.isEmpty || failed.contains(path)) {
+          res.errors.add((path: path, message: _msg(e)));
+        } else {
+          res.trashed.add(path);
+        }
       }
     }
     return res;

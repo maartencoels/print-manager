@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:print_browser/app/app_state.dart';
@@ -23,6 +24,7 @@ void main() {
   late List<List<String>> written;
   late OperationQueue queue;
   Object? trashError;
+  late Set<String> trashRefuses;
 
   /// Mirrors a folder's direct children into the test index (what a real
   /// refresh would do), so selection pruning sees created paths.
@@ -37,10 +39,19 @@ void main() {
   Future<void> fakeTrash(List<String> paths) async {
     if (trashError != null) throw trashError!;
     for (final path in paths) {
+      if (trashRefuses.contains(path)) continue;
       final dest = p.join(trashDir.path, '${trashDir.listSync().length}');
       FileSystemEntity.isDirectorySync(path)
           ? Directory(path).renameSync(dest)
           : File(path).renameSync(dest);
+    }
+    final refused = paths.where(trashRefuses.contains).toList();
+    if (refused.isNotEmpty) {
+      throw PlatformException(
+        code: 'trash',
+        message: 'Permission denied',
+        details: refused,
+      );
     }
   }
 
@@ -59,6 +70,7 @@ void main() {
     pasteboard = [];
     written = [];
     trashError = null;
+    trashRefuses = {};
     db = IndexDb.memory(root: r);
     indexer = FakeIndexer()..onRefresh = mirror;
     queue = OperationQueue();
@@ -204,6 +216,39 @@ void main() {
       expect(state.currentFolder, '$r/A');
     },
   );
+
+  test('trashing the open folder itself goes to its parent', () async {
+    await setUpState({'A/B/f.stl': 'f'});
+    state.openFolder('$r/A/B');
+    await pumpEventQueue();
+    await state.trashPaths(['$r/A/B']);
+    expect(exists('$r/A/B'), isFalse);
+    expect(state.currentFolder, '$r/A');
+    expect(state.lastError, isNull);
+  });
+
+  test('a partly failed trash refreshes and drops trashed overrides', () async {
+    await setUpState({'P/': '', 'Q/': ''});
+    await state.setProjectOverride('$r/P', true);
+    await state.setProjectOverride('$r/Q', true);
+    trashRefuses = {'$r/Q'};
+    state.selectAll(['$r/P', '$r/Q']);
+    await state.trashSelection();
+    expect(exists('$r/P'), isFalse);
+    expect(exists('$r/Q'), isTrue);
+    expect(refreshes(), [r]);
+    expect(state.settings.projectOverrides, {'$r/Q': true});
+    expect(state.lastError, 'Couldn’t trash 1 item: Permission denied');
+  });
+
+  test('a nested selection is trashed once, without errors', () async {
+    await setUpState({'A/a.stl': 'a'});
+    state.selectAll(['$r/A/a.stl', '$r/A']);
+    await state.trashSelection();
+    expect(exists('$r/A'), isFalse);
+    expect(trashDir.listSync(), hasLength(1));
+    expect(state.lastError, isNull);
+  });
 
   test('trashSelection trashes the selection and clears it', () async {
     await setUpState({'a.stl': 'a', 'b.stl': 'b', 'c.stl': 'c'});

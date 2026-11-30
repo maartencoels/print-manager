@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:print_browser/organize/file_operations.dart';
 
@@ -522,15 +523,76 @@ void main() {
       expect(trashCalls, isEmpty);
     });
 
-    test('trasher failure goes to errors', () async {
-      await setUpTree({'a': '1'});
+    test('trasher failure goes to errors, parents still refresh', () async {
+      await setUpTree({'a': '1', 'Sub/b': '2'});
       final bad = FileOperations(
         root: r,
         trash: (_) async => throw const FileSystemException('no'),
       );
-      final res = await bad.trashItems(['$r/a']);
+      final res = await bad.trashItems(['$r/a', '$r/Sub/b']);
       expect(res.ok, isFalse);
       expect(res.trashed, isEmpty);
+      expect(res.errors.map((e) => e.path), ['$r/a', '$r/Sub/b']);
+      expect(res.errors.first.message, 'no');
+      expect(res.touched, {r, '$r/Sub'});
+    });
+
+    test('partial native failure counts the others as trashed', () async {
+      await setUpTree({'a': '1', 'b': '2', 'Sub/c': '3'});
+      final partial = FileOperations(
+        root: r,
+        trash: (paths) async {
+          for (final p in paths.where((p) => !p.endsWith('/b'))) {
+            await File(p).delete();
+          }
+          throw PlatformException(
+            code: 'trash',
+            message: 'Permission denied',
+            details: ['$r/b'],
+          );
+        },
+      );
+      final res = await partial.trashItems(['$r/a', '$r/b', '$r/Sub/c']);
+      expect(res.trashed, ['$r/a', '$r/Sub/c']);
+      expect(res.errors, [(path: '$r/b', message: 'Permission denied')]);
+      expect(res.touched, {r, '$r/Sub'});
+    });
+
+    test('items inside another trashed item are dropped', () async {
+      await setUpTree({'Sub/c': '3', 'd': '4'});
+      final res = await ops.trashItems(['$r/Sub/c', '$r/Sub', '$r/d', '$r/d']);
+      expect(res.ok, isTrue);
+      expect(trashCalls, [
+        ['$r/Sub', '$r/d'],
+      ]);
+      expect(res.trashed, ['$r/Sub', '$r/d']);
+    });
+  });
+
+  group('nested sources', () {
+    test('copy drops sources inside another source', () async {
+      await setUpTree({'Sub/c.stl': 'C', 'dest/': ''});
+      final res = await ops.copy(
+        ['$r/Sub/c.stl', '$r/Sub'],
+        '$r/dest',
+        onClash: noClash,
+      );
+      expect(res.ok, isTrue);
+      expect(res.created, ['$r/dest/Sub']);
+      expect(exists('dest/c.stl'), isFalse);
+      expect(read('dest/Sub/c.stl'), 'C');
+    });
+
+    test('move drops sources inside another source', () async {
+      await setUpTree({'Sub/c.stl': 'C', 'dest/': ''});
+      final res = await ops.move(
+        ['$r/Sub', '$r/Sub/c.stl'],
+        '$r/dest',
+        onClash: noClash,
+      );
+      expect(res.ok, isTrue);
+      expect(res.moved, {'$r/Sub': '$r/dest/Sub'});
+      expect(read('dest/Sub/c.stl'), 'C');
     });
   });
 }
