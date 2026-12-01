@@ -27,6 +27,18 @@ class LargeModelViewer extends StatelessWidget {
   /// The action toolbar, shown at the end of the header.
   final Widget actions;
 
+  /// Keys forwarded from inside the WebView, which Flutter never sees.
+  void _onWebKey(String key) {
+    switch (key) {
+      case 'Escape':
+        state.closeViewer();
+      case 'ArrowLeft':
+        state.viewerStep(-1);
+      case 'ArrowRight':
+        state.viewerStep(1);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
@@ -80,7 +92,7 @@ class LargeModelViewer extends StatelessWidget {
               child: switch (server.value) {
                 ServerReady(:final server) => KeyedSubtree(
                   key: ValueKey(path),
-                  child: webPreview(server.viewerUri(path)),
+                  child: webPreview(server.viewerUri(path), onKey: _onWebKey),
                 ),
                 ServerStarting() => const Center(
                   child: Text('Starting viewer…'),

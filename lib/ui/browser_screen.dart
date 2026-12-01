@@ -201,8 +201,40 @@ class _BrowserScreenState extends State<BrowserScreen> {
     ),
   ];
 
+  /// Checked before [_bindings] while the viewer is open. Enter (rename) and
+  /// Cmd+A act on the hidden grid, so they do nothing here; Esc closes the
+  /// viewer instead of clearing the search.
+  late final List<({SingleActivator key, bool whileTyping, VoidCallback run})>
+  _viewerBindings = [
+    (
+      key: const SingleActivator(LogicalKeyboardKey.escape),
+      whileTyping: true,
+      run: state.closeViewer,
+    ),
+    (
+      key: const SingleActivator(LogicalKeyboardKey.arrowLeft),
+      whileTyping: false,
+      run: () => state.viewerStep(-1),
+    ),
+    (
+      key: const SingleActivator(LogicalKeyboardKey.arrowRight),
+      whileTyping: false,
+      run: () => state.viewerStep(1),
+    ),
+    (
+      key: const SingleActivator(LogicalKeyboardKey.enter),
+      whileTyping: false,
+      run: () {},
+    ),
+    (
+      key: const SingleActivator(LogicalKeyboardKey.keyA, meta: true),
+      whileTyping: false,
+      run: () {},
+    ),
+  ];
+
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
-    for (final b in _bindings) {
+    for (final b in [if (state.viewerOpen) ..._viewerBindings, ..._bindings]) {
       if (!b.key.accepts(event, HardwareKeyboard.instance)) continue;
       if (!b.whileTyping && _typing) return KeyEventResult.ignored;
       b.run();

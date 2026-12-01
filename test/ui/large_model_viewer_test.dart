@@ -19,6 +19,7 @@ void main() {
   late AppState state;
   late ValueNotifier<ServerStatus> server;
   late int retries;
+  void Function(String key)? webKey;
 
   setUp(() async {
     tmp = Directory.systemTemp.createTempSync('large_viewer_test');
@@ -59,7 +60,10 @@ void main() {
           fileActions: FakeActions(),
           server: server,
           onRetryServer: () => retries++,
-          previewBuilder: (uri) => Text('WEB $uri'),
+          previewBuilder: (uri, {onKey}) {
+            webKey = onKey;
+            return Text('WEB $uri');
+          },
         ),
       ),
     );
@@ -217,5 +221,144 @@ void main() {
       for (final h in state.searchResults)
         if (h.path.endsWith('.stl')) h.path,
     ]);
+  });
+
+  group('keyboard', () {
+    final searchField = find.byType(TextField);
+
+    Future<void> search(WidgetTester t, String text) async {
+      await t.enterText(searchField, text);
+      await t.pump(const Duration(milliseconds: 300));
+    }
+
+    testWidgets('Esc closes the viewer and leaves the search untouched', (
+      t,
+    ) async {
+      await pumpScreen(t);
+      await search(t, 'stl');
+      await doubleTap(t, find.byKey(const ValueKey('result:/r/A/c.stl')));
+      expect(state.viewerOpen, isTrue);
+
+      await t.sendKeyEvent(LogicalKeyboardKey.escape);
+      await t.pump();
+      expect(state.viewerOpen, isFalse);
+      expect(state.query, 'stl');
+      expect(t.widget<TextField>(searchField).controller!.text, 'stl');
+      expect(state.selectedPath, '/r/A/c.stl');
+
+      // Also when the search field itself has focus.
+      await doubleTap(t, find.byKey(const ValueKey('result:/r/A/c.stl')));
+      await t.tap(searchField);
+      await t.pump();
+      await t.sendKeyEvent(LogicalKeyboardKey.escape);
+      await t.pump();
+      expect(state.viewerOpen, isFalse);
+      expect(state.query, 'stl');
+      expect(t.widget<TextField>(searchField).controller!.text, 'stl');
+    });
+
+    testWidgets('Esc with the viewer closed still clears the search', (
+      t,
+    ) async {
+      await pumpScreen(t);
+      await search(t, 'stl');
+      await t.sendKeyEvent(LogicalKeyboardKey.escape);
+      await t.pump();
+      expect(state.query, '');
+      expect(t.widget<TextField>(searchField).controller!.text, '');
+    });
+
+    testWidgets('left / right step through the models, clamped', (t) async {
+      await pumpScreen(t);
+      await doubleTap(t, card('/r/A/b.3mf'));
+      await t.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await t.pump();
+      expect(state.viewerPath, '/r/A/c.stl');
+      await t.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await t.pump();
+      expect(state.viewerPath, '/r/A/c.stl');
+      await t.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await t.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await t.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await t.pump();
+      expect(state.viewerPath, '/r/A/a.stl');
+      expect(t.widget<Text>(position).data, '1 of 3');
+    });
+
+    testWidgets('left / right are left to a focused text field', (t) async {
+      await pumpScreen(t);
+      await doubleTap(t, card('/r/A/b.3mf'));
+      await t.tap(searchField);
+      await t.pump();
+      await t.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await t.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await t.pump();
+      expect(state.viewerPath, '/r/A/b.3mf');
+    });
+
+    testWidgets('Enter and Cmd+A do nothing while the viewer is open', (
+      t,
+    ) async {
+      await pumpScreen(t);
+      await doubleTap(t, card('/r/A/b.3mf'));
+      await t.sendKeyEvent(LogicalKeyboardKey.enter);
+      await t.pump();
+      expect(state.renamingPath, isNull);
+      await t.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+      await t.sendKeyEvent(LogicalKeyboardKey.keyA);
+      await t.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+      await t.pump();
+      expect(state.selection, {'/r/A/b.3mf'});
+      expect(state.viewerOpen, isTrue);
+    });
+
+    testWidgets('keys from inside the web view step and close', (t) async {
+      await pumpScreen(t);
+      await doubleTap(t, card('/r/A/a.stl'));
+      expect(webKey, isNotNull);
+      webKey!('ArrowRight');
+      await t.pump();
+      expect(state.viewerPath, '/r/A/b.3mf');
+      expect(find.text('WEB http://x/viewer?f=/r/A/b.3mf'), findsOneWidget);
+      webKey!('ArrowLeft');
+      await t.pump();
+      expect(state.viewerPath, '/r/A/a.stl');
+      webKey!('Unknown');
+      await t.pump();
+      expect(state.viewerPath, '/r/A/a.stl');
+      webKey!('Escape');
+      await t.pump();
+      expect(state.viewerOpen, isFalse);
+      expect(card('/r/A/a.stl'), findsOneWidget);
+    });
+
+    testWidgets('closing scrolls the shown model into view in the grid', (
+      t,
+    ) async {
+      for (var i = 0; i < 80; i++) {
+        db.upsert(
+          rec('/r/Many/m${i.toString().padLeft(2, '0')}.stl', FileKind.stl),
+        );
+      }
+      db.upsert(rec('/r/Many', FileKind.folder));
+      state.openFolder('/r/Many');
+      await pumpScreen(t);
+      await doubleTap(t, card('/r/Many/m00.stl'));
+      for (var i = 0; i < 79; i++) {
+        await t.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      }
+      await t.pump();
+      expect(state.viewerPath, '/r/Many/m79.stl');
+
+      await t.sendKeyEvent(LogicalKeyboardKey.escape);
+      await t.pump();
+      await t.pump();
+      final last = card('/r/Many/m79.stl');
+      expect(last, findsOneWidget);
+      final r = t.getRect(last);
+      expect(r.top, greaterThanOrEqualTo(0));
+      expect(r.bottom, lessThanOrEqualTo(1000));
+      expect(card('/r/Many/m00.stl'), findsNothing);
+    });
   });
 }

@@ -39,10 +39,75 @@ String fileCountLabel(int n) => n == 1 ? '1 file' : '$n files';
 
 /// Toolbar (include-subfolders checkbox, filter chips) and the lazily built
 /// grid of cards for [AppState.gridEntries].
-class EntryGrid extends StatelessWidget {
+///
+/// When the grid appears (e.g. on closing the large viewer) it scrolls the
+/// selected entry into view.
+class EntryGrid extends StatefulWidget {
   const EntryGrid({super.key, required this.state, this.actions});
   final AppState state;
   final FileActions? actions;
+
+  @override
+  State<EntryGrid> createState() => _EntryGridState();
+}
+
+class _EntryGridState extends State<EntryGrid> {
+  static const _padding = 12.0;
+  static const _layout = SliverGridDelegateWithMaxCrossAxisExtent(
+    maxCrossAxisExtent: 180,
+    mainAxisExtent: 200,
+    crossAxisSpacing: 12,
+    mainAxisSpacing: 12,
+  );
+
+  final _scroll = ScrollController();
+
+  /// The grid's width, from its last layout.
+  double _width = 0;
+
+  AppState get state => widget.state;
+  FileActions? get actions => widget.actions;
+
+  @override
+  void initState() {
+    super.initState();
+    final path = state.selectedPath;
+    if (path != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _reveal(path));
+    }
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  /// Scrolls so the card for [path] is fully visible. Cards are built lazily,
+  /// so its position is computed from its index, the same way [_layout]
+  /// places it.
+  void _reveal(String path) {
+    if (!mounted || !_scroll.hasClients) return;
+    final i = state.gridEntries.indexWhere((e) => e.path == path);
+    if (i < 0) return;
+    final perRow =
+        ((_width - 2 * _padding) /
+                (_layout.maxCrossAxisExtent + _layout.crossAxisSpacing))
+            .ceil()
+            .clamp(1, 1 << 30);
+    final extent = _layout.mainAxisExtent!;
+    final top = _padding + (i ~/ perRow) * (extent + _layout.mainAxisSpacing);
+    final pos = _scroll.position;
+    final double target;
+    if (top < pos.pixels) {
+      target = top - _padding;
+    } else if (top + extent > pos.pixels + pos.viewportDimension) {
+      target = top + extent + _padding - pos.viewportDimension;
+    } else {
+      return;
+    }
+    _scroll.jumpTo(target.clamp(pos.minScrollExtent, pos.maxScrollExtent));
+  }
 
   GestureTapUpCallback _emptyMenu(BuildContext context) =>
       (d) => showEntryMenu(
@@ -77,21 +142,21 @@ class EntryGrid extends StatelessWidget {
                       behavior: HitTestBehavior.opaque,
                       onTap: state.clearSelection,
                       onSecondaryTapUp: _emptyMenu(context),
-                      child: GridView.builder(
-                        padding: const EdgeInsets.all(12),
-                        gridDelegate:
-                            const SliverGridDelegateWithMaxCrossAxisExtent(
-                              maxCrossAxisExtent: 180,
-                              mainAxisExtent: 200,
-                              crossAxisSpacing: 12,
-                              mainAxisSpacing: 12,
+                      child: LayoutBuilder(
+                        builder: (context, box) {
+                          _width = box.maxWidth;
+                          return GridView.builder(
+                            controller: _scroll,
+                            padding: const EdgeInsets.all(_padding),
+                            gridDelegate: _layout,
+                            itemCount: entries.length,
+                            itemBuilder: (context, i) => _Card(
+                              state: state,
+                              entry: entries[i],
+                              actions: actions,
                             ),
-                        itemCount: entries.length,
-                        itemBuilder: (context, i) => _Card(
-                          state: state,
-                          entry: entries[i],
-                          actions: actions,
-                        ),
+                          );
+                        },
                       ),
                     ),
             ),

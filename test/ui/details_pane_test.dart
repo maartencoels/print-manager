@@ -121,7 +121,7 @@ void main() {
             actions: actions,
             server: server,
             onRetryServer: () => retries++,
-            previewBuilder: (uri) =>
+            previewBuilder: (uri, {onKey}) =>
                 Text('WEB $uri', key: const ValueKey('web')),
           ),
         ),
