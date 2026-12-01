@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -307,5 +308,52 @@ void main() {
     expect(row('Other/Inner'), findsNothing);
     await g.up();
     await t.pump();
+  });
+
+  group('mouse drag slop', () {
+    Future<TestGesture> mouseDown(WidgetTester t, Finder f) =>
+        t.startGesture(t.getCenter(f), kind: PointerDeviceKind.mouse);
+
+    testWidgets('a 2 px wobble is a tap, not a drag', (t) async {
+      await boot(t);
+      final g = await mouseDown(t, card('a.stl'));
+      await g.moveBy(const Offset(2, 0));
+      await t.pump();
+      await g.up();
+      await t.pump();
+      await flushTapTimers(t);
+      expect(state.selection, {'$r/a.stl'});
+      expect(File('$r/a.stl').existsSync(), isTrue);
+    });
+
+    testWidgets('a wobbly double-tap still opens a folder', (t) async {
+      await boot(t);
+      for (var i = 0; i < 2; i++) {
+        final g = await mouseDown(t, card('Sub'));
+        await g.moveBy(const Offset(2, 1));
+        await g.up();
+        await t.pump(const Duration(milliseconds: 50));
+      }
+      await t.pump(const Duration(milliseconds: 400));
+      expect(state.currentFolder, '$r/Sub');
+    });
+
+    testWidgets('moving past the slop starts a drag that can drop', (t) async {
+      await boot(t);
+      final start = t.getCenter(card('a.stl'));
+      final g = await t.startGesture(start, kind: PointerDeviceKind.mouse);
+      await g.moveBy(const Offset(3, 0));
+      await t.pump();
+      expect(find.text('a.stl'), findsOneWidget); // no feedback yet
+      await g.moveBy(const Offset(3, 0));
+      await t.pump();
+      expect(find.text('a.stl'), findsNWidgets(2)); // feedback is up
+      await g.moveTo(t.getCenter(card('Sub')));
+      await t.pump();
+      await g.up();
+      await t.pump();
+      await settle(t);
+      expect(File('$r/Sub/a.stl').existsSync(), isTrue);
+    });
   });
 }

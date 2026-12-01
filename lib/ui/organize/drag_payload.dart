@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
@@ -20,6 +22,54 @@ bool canDropOn(List<String> paths, String target) {
     if (path == target || p.isWithin(path, target)) return false;
   }
   return !paths.every((path) => p.dirname(path) == target);
+}
+
+/// Pointer travel (logical px) before a press turns into a drag. Flutter's
+/// default for a mouse is ~1 px, which turns a wobbly click into a drag.
+const double dragSlop = 4;
+
+class _SlopPointerState extends MultiDragPointerState {
+  _SlopPointerState(super.initialPosition, super.kind, super.gestureSettings);
+
+  @override
+  void checkForResolutionAfterMove() {
+    final slop = math.max(computeHitSlop(kind, gestureSettings), dragSlop);
+    if (pendingDelta!.distance > slop) resolve(GestureDisposition.accepted);
+  }
+
+  @override
+  void accepted(GestureMultiDragStartCallback starter) =>
+      starter(initialPosition);
+}
+
+class _SlopDragRecognizer extends MultiDragGestureRecognizer {
+  _SlopDragRecognizer({super.allowedButtonsFilter}) : super(debugOwner: null);
+
+  @override
+  MultiDragPointerState createNewPointerState(PointerDownEvent event) =>
+      _SlopPointerState(event.position, event.kind, gestureSettings);
+
+  @override
+  String get debugDescription => 'slop multidrag';
+}
+
+/// A [Draggable] that starts on press-and-move past [dragSlop].
+class _SlopDraggable extends Draggable<DragPayload> {
+  const _SlopDraggable({
+    required super.data,
+    required super.feedback,
+    required super.child,
+    super.childWhenDragging,
+    super.dragAnchorStrategy,
+    super.maxSimultaneousDrags,
+  });
+
+  @override
+  MultiDragGestureRecognizer createRecognizer(
+    GestureMultiDragStartCallback onStart,
+  ) =>
+      _SlopDragRecognizer(allowedButtonsFilter: allowedButtonsFilter)
+        ..onStart = onStart;
 }
 
 /// Makes [child] draggable. An unselected item drags alone; a selected one
@@ -45,7 +95,7 @@ class DragSource extends StatelessWidget {
     final paths = !alone && state.isSelected(path)
         ? state.selection.toList()
         : [path];
-    return Draggable<DragPayload>(
+    return _SlopDraggable(
       maxSimultaneousDrags: enabled ? 1 : 0,
       data: DragPayload(paths),
       dragAnchorStrategy: pointerDragAnchorStrategy,
