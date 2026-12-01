@@ -75,7 +75,13 @@ class _ResultRow extends StatelessWidget {
       onTap: () => selectWithModifiers(state, entry.path, [
         for (final h in state.searchResults) h.path,
       ]),
-      onDoubleTap: isFolder ? () => state.openFolder(entry.path) : null,
+      onDoubleTap: isFolder
+          ? () => state.openFolder(entry.path)
+          : isModelKind(entry.kind)
+          ? () => state.openViewer(entry.path, [
+              for (final h in state.searchResults) h.path,
+            ])
+          : null,
       onSecondaryTapUp: (d) => showEntryMenu(
         context,
         d.globalPosition,

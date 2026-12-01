@@ -203,7 +203,13 @@ class _Card extends StatelessWidget {
       onTap: () => selectWithModifiers(state, entry.path, [
         for (final e in state.gridEntries) e.path,
       ]),
-      onDoubleTap: isFolder ? () => state.openFolder(entry.path) : null,
+      onDoubleTap: isFolder
+          ? () => state.openFolder(entry.path)
+          : isModelKind(entry.kind)
+          ? () => state.openViewer(entry.path, [
+              for (final e in state.gridEntries) e.path,
+            ])
+          : null,
       onSecondaryTapUp: (d) => showEntryMenu(
         context,
         d.globalPosition,

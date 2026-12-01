@@ -133,6 +133,7 @@ class _DetailsPaneState extends State<DetailsPane> {
             onRetry: widget.onRetryServer,
             onOpen: () => _guard(() => widget.actions.open(e.path)),
             webPreview: widget.previewBuilder,
+            allow3d: !(state.viewerOpen && state.viewerPath == e.path),
           ),
         ];
       case FileKind.pdf:

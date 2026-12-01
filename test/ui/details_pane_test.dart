@@ -197,6 +197,17 @@ void main() {
     expect(find.text('WEB http://x/viewer?f=$root/loose.stl'), findsOneWidget);
   });
 
+  testWidgets('no 3D toggle while the large viewer shows the model', (t) async {
+    server.value = ServerReady(FakeServer());
+    state.openViewer('$root/loose.stl', ['$root/loose.stl']);
+    await pumpPane(t, null);
+    expect(find.text('loose.stl'), findsOneWidget);
+    expect(find.byKey(const ValueKey('toggle-3d')), findsNothing);
+    expect(find.byKey(const ValueKey('web')), findsNothing);
+    expect(find.byIcon(Icons.view_in_ar), findsOneWidget); // thumbnail slot
+    expect(find.byKey(const ValueKey('details-open')), findsOneWidget);
+  });
+
   testWidgets('3MF shows Title and Designer', (t) async {
     await pumpPane(t, 'thing.3mf');
     expect(find.textContaining('Cool Bracket'), findsOneWidget);

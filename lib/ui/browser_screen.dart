@@ -13,6 +13,7 @@ import 'details_pane.dart';
 import 'entry_grid.dart';
 import 'previews/web_preview.dart';
 import 'folder_tree.dart';
+import 'large_model_viewer.dart';
 import 'organize/clash_dialog.dart';
 import 'organize/operation_bar.dart';
 import 'pane_divider.dart';
@@ -315,25 +316,36 @@ class _BrowserScreenState extends State<BrowserScreen> {
                             onDragEnd: () => _endDrag(total),
                           ),
                           Expanded(
-                            child: Column(
-                              children: [
-                                ActionToolbar(
-                                  state: state,
-                                  actions: fileActions ?? FileActions(),
-                                ),
-                                Expanded(
-                                  child: state.query.trim().isEmpty
-                                      ? EntryGrid(
-                                          state: state,
-                                          actions: fileActions,
-                                        )
-                                      : SearchResults(
-                                          state: state,
-                                          actions: fileActions,
-                                        ),
-                                ),
-                              ],
-                            ),
+                            child: state.viewerOpen
+                                ? LargeModelViewer(
+                                    state: state,
+                                    server: server ?? _noServer,
+                                    onRetry: onRetryServer,
+                                    webPreview: previewBuilder,
+                                    actions: ActionToolbar(
+                                      state: state,
+                                      actions: fileActions ?? FileActions(),
+                                    ),
+                                  )
+                                : Column(
+                                    children: [
+                                      ActionToolbar(
+                                        state: state,
+                                        actions: fileActions ?? FileActions(),
+                                      ),
+                                      Expanded(
+                                        child: state.query.trim().isEmpty
+                                            ? EntryGrid(
+                                                state: state,
+                                                actions: fileActions,
+                                              )
+                                            : SearchResults(
+                                                state: state,
+                                                actions: fileActions,
+                                              ),
+                                      ),
+                                    ],
+                                  ),
                           ),
                           PaneDivider(
                             key: const ValueKey('divider-details'),
