@@ -7,7 +7,7 @@ import '../index/records.dart';
 
 typedef _Click = ({String path, DateTime at, Offset position});
 
-/// Last primary click per screen state, so tests with separate states don't
+/// Last primary click per [AppState], so tests with separate states don't
 /// see each other's clicks.
 final _lastClick = Expando<_Click>('lastClick');
 
