@@ -112,6 +112,9 @@ class AppState extends ChangeNotifier {
   String? _anchor;
   String query = '';
 
+  String? _viewerPath;
+  List<String> _viewerList = const [];
+
   int _running = 0;
   Object? lastError;
   bool _disposed = false;
@@ -198,6 +201,7 @@ class AppState extends ChangeNotifier {
     root = path;
     currentFolder = path;
     _fileOps = fileOpsFor?.call(path);
+    _closeViewer();
     _clearSel();
     query = '';
     _invalidate(notify: false);
@@ -265,6 +269,7 @@ class AppState extends ChangeNotifier {
     _searchCache = null;
     _counts.clear();
     _treeKids.clear();
+    _pruneViewer();
     _pruneSelection();
     if (notify && !_disposed) notifyListeners();
   }
@@ -272,6 +277,7 @@ class AppState extends ChangeNotifier {
   Future<void> refreshAll() => _scan();
 
   void openFolder(String path) {
+    _closeViewer();
     currentFolder = path;
     _clearSel();
     query = '';
@@ -280,6 +286,72 @@ class AppState extends ChangeNotifier {
     final i = _indexer;
     if (i != null) {
       unawaited(_track(Future.sync(() => i.refreshFolder(path))));
+    }
+  }
+
+  /// The model shown in the viewer, or null when it is closed.
+  String? get viewerPath => _viewerPath;
+
+  /// The models the viewer steps through (a snapshot taken on open).
+  List<String> get viewerList => _viewerList;
+
+  /// Position of [viewerPath] in [viewerList], or -1 when closed.
+  int get viewerIndex =>
+      _viewerPath == null ? -1 : _viewerList.indexOf(_viewerPath!);
+
+  bool get viewerOpen => _viewerPath != null;
+
+  /// Opens the viewer on [path], stepping through the models in [fromOrdered].
+  void openViewer(String path, List<String> fromOrdered) {
+    final db = _db;
+    if (db == null) return;
+    final models = [
+      for (final p in fromOrdered)
+        if (db.get(p) case final e? when isModelKind(e.kind)) p,
+    ];
+    if (!models.contains(path)) return;
+    _viewerList = models;
+    _viewerPath = path;
+    select(path);
+  }
+
+  /// Moves to the previous (negative) or next model; stops at the ends.
+  void viewerStep(int delta) {
+    if (!viewerOpen) return;
+    final i = (viewerIndex + delta).clamp(0, _viewerList.length - 1);
+    _viewerPath = _viewerList[i];
+    select(_viewerPath);
+  }
+
+  /// Closes the viewer; the selection stays on the model that was shown.
+  void closeViewer() {
+    if (!viewerOpen) return;
+    _closeViewer();
+    notifyListeners();
+  }
+
+  void _closeViewer() {
+    _viewerPath = null;
+    _viewerList = const [];
+  }
+
+  /// Drops vanished models from the viewer list; closes it (and clears the
+  /// selection) when the shown model is gone.
+  void _pruneViewer() {
+    final db = _db, shown = _viewerPath;
+    if (shown == null || db == null) return;
+    try {
+      if (db.get(shown) == null) {
+        _closeViewer();
+        _clearSel();
+        return;
+      }
+      _viewerList = [
+        for (final p in _viewerList)
+          if (db.get(p) != null) p,
+      ];
+    } catch (_) {
+      // index closed mid-swap
     }
   }
 
