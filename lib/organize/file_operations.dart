@@ -53,13 +53,26 @@ class _Cancelled implements Exception {}
 
 /// [paths] without duplicates and without paths inside another of them (the
 /// outer item already carries them), in their original order.
-List<String> withoutNested(List<String> paths) => [
-  for (final (i, s) in paths.indexed)
-    if (!paths.indexed.any(
-      (o) => p.isWithin(o.$2, s) || (p.equals(o.$2, s) && o.$1 < i),
-    ))
-      s,
-];
+List<String> withoutNested(List<String> paths) {
+  final normalized = [for (final s in paths) p.normalize(s)];
+  final all = normalized.toSet();
+  final seen = <String>{};
+  final out = <String>[];
+  for (var i = 0; i < paths.length; i++) {
+    final n = normalized[i];
+    if (!seen.add(n)) continue; // duplicate of an earlier path
+    var inside = false;
+    for (var d = p.dirname(n); ; d = p.dirname(d)) {
+      if (all.contains(d)) {
+        inside = true;
+        break;
+      }
+      if (p.dirname(d) == d) break;
+    }
+    if (!inside) out.add(paths[i]);
+  }
+  return out;
+}
 
 class FileOperations {
   FileOperations({required String root, required this.trash})
