@@ -332,6 +332,44 @@ void main() {
       expect(card('/r/A/a.stl'), findsOneWidget);
     });
 
+    double gridOffset(WidgetTester t) => t
+        .state<ScrollableState>(
+          find.descendant(
+            of: find.byType(GridView),
+            matching: find.byType(Scrollable),
+          ),
+        )
+        .position
+        .pixels;
+
+    testWidgets('closing on a card that is already visible does not scroll', (
+      t,
+    ) async {
+      for (var i = 0; i < 80; i++) {
+        db.upsert(
+          rec('/r/Many/m${i.toString().padLeft(2, '0')}.stl', FileKind.stl),
+        );
+      }
+      db.upsert(rec('/r/Many', FileKind.folder));
+      state.openFolder('/r/Many');
+      await pumpScreen(t);
+      // A card below the first row that is fully on screen.
+      final target = card('/r/Many/m10.stl');
+      expect(
+        t.getRect(target).top,
+        greaterThan(t.getRect(card('/r/Many/m00.stl')).bottom),
+      );
+      expect(t.getRect(target).bottom, lessThan(1000));
+      await doubleTap(t, card('/r/Many/m09.stl'));
+      await t.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await t.sendKeyEvent(LogicalKeyboardKey.escape);
+      await t.pump();
+      await t.pump();
+      expect(state.selectedPath, '/r/Many/m10.stl');
+      expect(target, findsOneWidget);
+      expect(gridOffset(t), 0);
+    });
+
     testWidgets('closing scrolls the shown model into view in the grid', (
       t,
     ) async {
@@ -359,6 +397,7 @@ void main() {
       expect(r.top, greaterThanOrEqualTo(0));
       expect(r.bottom, lessThanOrEqualTo(1000));
       expect(card('/r/Many/m00.stl'), findsNothing);
+      expect(gridOffset(t), greaterThan(0));
     });
   });
 }

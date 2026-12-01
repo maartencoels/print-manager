@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/rendering.dart' show ScrollDirection, SliverConstraints;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -83,30 +84,40 @@ class _EntryGridState extends State<EntryGrid> {
     super.dispose();
   }
 
-  /// Scrolls so the card for [path] is fully visible. Cards are built lazily,
-  /// so its position is computed from its index, the same way [_layout]
-  /// places it.
+  /// Scrolls the card for [path] to the top unless it is already fully
+  /// visible. Cards are built lazily, so its offset comes from [_layout]
+  /// rather than from the card's own element.
   void _reveal(String path) {
     if (!mounted || !_scroll.hasClients) return;
     final i = state.gridEntries.indexWhere((e) => e.path == path);
     if (i < 0) return;
-    final perRow =
-        ((_width - 2 * _padding) /
-                (_layout.maxCrossAxisExtent + _layout.crossAxisSpacing))
-            .ceil()
-            .clamp(1, 1 << 30);
-    final extent = _layout.mainAxisExtent!;
-    final top = _padding + (i ~/ perRow) * (extent + _layout.mainAxisSpacing);
     final pos = _scroll.position;
-    final double target;
-    if (top < pos.pixels) {
-      target = top - _padding;
-    } else if (top + extent > pos.pixels + pos.viewportDimension) {
-      target = top + extent + _padding - pos.viewportDimension;
-    } else {
+    final card = _layout
+        .getLayout(
+          SliverConstraints(
+            axisDirection: AxisDirection.down,
+            growthDirection: GrowthDirection.forward,
+            userScrollDirection: ScrollDirection.idle,
+            scrollOffset: 0,
+            precedingScrollExtent: 0,
+            overlap: 0,
+            remainingPaintExtent: pos.viewportDimension,
+            crossAxisExtent: _width - 2 * _padding,
+            crossAxisDirection: AxisDirection.right,
+            viewportMainAxisExtent: pos.viewportDimension,
+            remainingCacheExtent: 0,
+            cacheOrigin: 0,
+          ),
+        )
+        .getGeometryForChildIndex(i);
+    final top = _padding + card.scrollOffset;
+    final bottom = top + card.mainAxisExtent;
+    if (top >= pos.pixels && bottom <= pos.pixels + pos.viewportDimension) {
       return;
     }
-    _scroll.jumpTo(target.clamp(pos.minScrollExtent, pos.maxScrollExtent));
+    _scroll.jumpTo(
+      (top - _padding).clamp(pos.minScrollExtent, pos.maxScrollExtent),
+    );
   }
 
   GestureTapUpCallback _emptyMenu(BuildContext context) =>
