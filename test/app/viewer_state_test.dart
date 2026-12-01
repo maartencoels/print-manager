@@ -98,4 +98,19 @@ void main() {
     expect(state.viewerList, ['/r/a.stl', '/r/b.3mf', '/r/c.stl']);
     expect(state.viewerPath, '/r/b.3mf');
   });
+
+  test('changing the query keeps the shown model selected', () {
+    state.openViewer('/r/b.3mf', ordered);
+    state.setQuery('c');
+    expect(state.selection, {'/r/b.3mf'});
+    state.closeViewer();
+    expect(state.selection, {'/r/b.3mf'});
+  });
+
+  test('a refresh while open keeps the shown model selected', () async {
+    state.openViewer('/r/b.3mf', ordered);
+    state.clearSelection();
+    await state.refreshAll();
+    expect(state.selection, {'/r/b.3mf'});
+  });
 }

@@ -356,6 +356,38 @@ void main() {
     expect(await state.newFolder(), '$r/A/untitled folder 2');
   });
 
+  group('while the viewer is open', () {
+    Future<void> openOn(String name) async {
+      await setUpState({'A/m.stl': 'm', 'A/n.stl': 'n'});
+      state.openFolder('$r/A');
+      await pumpEventQueue();
+      state.openViewer('$r/A/$name', ['$r/A/m.stl', '$r/A/n.stl']);
+    }
+
+    test('paste keeps the shown model selected', () async {
+      await openOn('m.stl');
+      pasteboard = ['$out/x.stl'];
+      await state.paste();
+      expect(File('$r/A/x.stl').existsSync(), isTrue);
+      expect(state.viewerPath, '$r/A/m.stl');
+      expect(state.selection, {'$r/A/m.stl'});
+    });
+
+    test('new folder keeps the shown model selected', () async {
+      await openOn('m.stl');
+      await state.newFolder();
+      expect(Directory('$r/A/untitled folder').existsSync(), isTrue);
+      expect(state.selection, {'$r/A/m.stl'});
+    });
+
+    test('moving the shown model away closes the viewer', () async {
+      await openOn('m.stl');
+      db.deleteTree('$r/A/m.stl');
+      await state.moveOrCopy(['$r/A/m.stl'], r, copy: false);
+      expect(state.viewerOpen, isFalse);
+    });
+  });
+
   test('newFolderAndRename renames only a folder shown in the grid', () async {
     await setUpState({'A/': ''});
     state.openFolder('$r/A');

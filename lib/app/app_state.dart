@@ -271,6 +271,7 @@ class AppState extends ChangeNotifier {
     _treeKids.clear();
     _pruneViewer();
     _pruneSelection();
+    _keepViewerSelected();
     if (notify && !_disposed) notifyListeners();
   }
 
@@ -333,6 +334,17 @@ class AppState extends ChangeNotifier {
   void _closeViewer() {
     _viewerPath = null;
     _viewerList = const [];
+  }
+
+  /// While the viewer is open the selection is exactly the shown model, so
+  /// the details pane, toolbar and shortcuts act on it.
+  void _keepViewerSelected() {
+    final shown = _viewerPath;
+    if (shown == null) return;
+    if (_selection.length == 1 && _selection.first == shown) return;
+    _clearSel();
+    _selection.add(shown);
+    _anchor = shown;
   }
 
   /// Drops vanished models from the viewer list; closes it (and clears the
@@ -446,6 +458,7 @@ class AppState extends ChangeNotifier {
   void setQuery(String q) {
     query = q;
     _clearSel();
+    _keepViewerSelected();
     notifyListeners();
   }
 

@@ -275,6 +275,7 @@ extension OrganizeActions on AppState {
         }
       }
     }
+    _keepViewerSelected();
     _changed();
   }
 
