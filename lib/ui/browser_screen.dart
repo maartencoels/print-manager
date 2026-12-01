@@ -201,9 +201,10 @@ class _BrowserScreenState extends State<BrowserScreen> {
     ),
   ];
 
-  /// Checked before [_bindings] while the viewer is open. Enter (rename) and
-  /// Cmd+A act on the hidden grid, so they do nothing here; Esc closes the
-  /// viewer instead of clearing the search.
+  /// Checked before [_bindings] while the viewer is open. Enter (rename),
+  /// Cmd+A, Cmd+V, Opt+Cmd+V and Shift+Cmd+N act on the hidden grid or open
+  /// folder, so they do nothing here; Esc closes the viewer instead of
+  /// clearing the search.
   late final List<({SingleActivator key, bool whileTyping, VoidCallback run})>
   _viewerBindings = [
     (
@@ -228,6 +229,29 @@ class _BrowserScreenState extends State<BrowserScreen> {
     ),
     (
       key: const SingleActivator(LogicalKeyboardKey.keyA, meta: true),
+      whileTyping: false,
+      run: () {},
+    ),
+    (
+      key: const SingleActivator(LogicalKeyboardKey.keyV, meta: true),
+      whileTyping: false,
+      run: () {},
+    ),
+    (
+      key: const SingleActivator(
+        LogicalKeyboardKey.keyV,
+        meta: true,
+        alt: true,
+      ),
+      whileTyping: false,
+      run: () {},
+    ),
+    (
+      key: const SingleActivator(
+        LogicalKeyboardKey.keyN,
+        meta: true,
+        shift: true,
+      ),
       whileTyping: false,
       run: () {},
     ),
@@ -303,6 +327,11 @@ class _BrowserScreenState extends State<BrowserScreen> {
       listenable: state,
       builder: (context, _) {
         if (state.root == null) return _ChooseRoot(state, pickDirectory);
+        final toolbar = ActionToolbar(
+          state: state,
+          actions: fileActions ?? FileActions(),
+          viewer: state.viewerOpen,
+        );
         return Focus(
           focusNode: _screenFocus,
           autofocus: true,
@@ -354,17 +383,11 @@ class _BrowserScreenState extends State<BrowserScreen> {
                                     server: server ?? _noServer,
                                     onRetry: onRetryServer,
                                     webPreview: previewBuilder,
-                                    actions: ActionToolbar(
-                                      state: state,
-                                      actions: fileActions ?? FileActions(),
-                                    ),
+                                    actions: toolbar,
                                   )
                                 : Column(
                                     children: [
-                                      ActionToolbar(
-                                        state: state,
-                                        actions: fileActions ?? FileActions(),
-                                      ),
+                                      toolbar,
                                       Expanded(
                                         child: state.query.trim().isEmpty
                                             ? EntryGrid(

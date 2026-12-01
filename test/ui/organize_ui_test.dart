@@ -81,7 +81,11 @@ void main() {
     await t.binding.setSurfaceSize(const Size(1400, 900));
     await t.pumpWidget(
       MaterialApp(
-        home: BrowserScreen(state: state, fileActions: FakeActions()),
+        home: BrowserScreen(
+          state: state,
+          fileActions: FakeActions(),
+          previewBuilder: (uri, {onKey}) => Text('WEB $uri'),
+        ),
       ),
     );
     await t.pump();
@@ -288,6 +292,61 @@ void main() {
       await chord(t, LogicalKeyboardKey.keyA, meta: true);
       expect(c.selection, const TextSelection(baseOffset: 0, extentOffset: 5));
       expect(state.selection, isEmpty);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+  });
+
+  group('viewer', () {
+    testWidgets('paste, move here and new folder keys do nothing', (t) async {
+      await boot(t);
+      late String out;
+      await t.runAsync(() async {
+        final o = await makeTree({'x.stl': 'x'});
+        out = o.resolveSymbolicLinksSync();
+      });
+      state.openViewer('$r/a.stl', ['$r/a.stl', '$r/b.stl']);
+      await t.pump();
+
+      pasteboard = ['$out/x.stl'];
+      await chord(t, LogicalKeyboardKey.keyV, meta: true);
+      await settle(t);
+      expect(File('$r/x.stl').existsSync(), isFalse);
+
+      pasteboard = ['$r/Sub/c.stl'];
+      await chord(t, LogicalKeyboardKey.keyV, meta: true, alt: true);
+      await settle(t);
+      expect(File('$r/Sub/c.stl').existsSync(), isTrue);
+
+      await chord(t, LogicalKeyboardKey.keyN, meta: true, shift: true);
+      await settle(t);
+      expect(Directory('$r/untitled folder').existsSync(), isFalse);
+      expect(state.viewerPath, '$r/a.stl');
+      expect(state.selection, {'$r/a.stl'});
+    });
+
+    testWidgets('Cmd+V in the search field still pastes text', (t) async {
+      await boot(t);
+      t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async => switch (call.method) {
+          'Clipboard.getData' => {'text': 'pasted'},
+          'Clipboard.hasStrings' => {'value': true},
+          _ => null,
+        },
+      );
+      addTearDown(
+        () => t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          null,
+        ),
+      );
+      state.openViewer('$r/a.stl', ['$r/a.stl', '$r/b.stl']);
+      await t.pump();
+      final search = find.byType(TextField).first;
+      await t.tap(search);
+      await t.pump();
+      await chord(t, LogicalKeyboardKey.keyV, meta: true);
+      await settle(t);
+      expect(t.widget<TextField>(search).controller!.text, 'pasted');
     }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
   });
 

@@ -193,6 +193,29 @@ void main() {
     expect(state.selectedPath, '/r/A/c.stl');
   });
 
+  testWidgets('the header toolbar has only the model actions', (t) async {
+    await pumpScreen(t);
+    await doubleTap(t, card('/r/A/b.3mf'));
+    Finder action(String id) => find.byKey(ValueKey('action-$id'));
+    for (final id in ['open', 'reveal', 'copy', 'trash']) {
+      expect(
+        find.descendant(of: header, matching: action(id)),
+        findsOneWidget,
+        reason: id,
+      );
+      expect(enabled(t, action(id)), isTrue, reason: id);
+    }
+    for (final id in ['paste', 'move-here', 'new-folder', 'rename']) {
+      expect(action(id), findsNothing, reason: id);
+    }
+
+    await t.tap(find.byKey(const ValueKey('viewer-back')));
+    await t.pump();
+    for (final id in ['open', 'paste', 'new-folder', 'rename', 'trash']) {
+      expect(action(id), findsOneWidget, reason: id);
+    }
+  });
+
   testWidgets('server starting, then failed with Retry', (t) async {
     server.value = const ServerStarting();
     await pumpScreen(t);
