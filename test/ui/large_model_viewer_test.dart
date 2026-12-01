@@ -21,6 +21,9 @@ void main() {
   late int retries;
   void Function(String key)? webKey;
 
+  /// Stands in for the WebView's own focus.
+  late FocusNode webFocus;
+
   setUp(() async {
     tmp = Directory.systemTemp.createTempSync('large_viewer_test');
     db = IndexDb.memory(root: '/r');
@@ -45,9 +48,13 @@ void main() {
     state.openFolder('/r/A');
     server = ValueNotifier(ServerReady(FakeServer()));
     retries = 0;
+    webFocus = FocusNode(debugLabel: 'web');
   });
 
-  tearDown(() => tmp.deleteSync(recursive: true));
+  tearDown(() {
+    webFocus.dispose();
+    tmp.deleteSync(recursive: true);
+  });
 
   Future<void> pumpScreen(WidgetTester t) async {
     t.view.physicalSize = const Size(1600, 1000);
@@ -62,7 +69,7 @@ void main() {
           onRetryServer: () => retries++,
           previewBuilder: (uri, {onKey}) {
             webKey = onKey;
-            return Text('WEB $uri');
+            return Focus(focusNode: webFocus, child: Text('WEB $uri'));
           },
         ),
       ),
@@ -353,6 +360,49 @@ void main() {
       await t.pump();
       expect(state.viewerOpen, isFalse);
       expect(card('/r/A/a.stl'), findsOneWidget);
+    });
+
+    bool searchFocused(WidgetTester t) =>
+        t.widget<TextField>(searchField).focusNode!.hasFocus;
+
+    Future<void> cmdF(WidgetTester t) async {
+      await t.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+      await t.sendKeyEvent(LogicalKeyboardKey.keyF);
+      await t.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+      await t.pump();
+    }
+
+    /// The native WebView holds the keyboard while shown; Flutter's focus is
+    /// left on the route's scope, outside the screen's shortcut handler.
+    Future<void> webViewTakesFocus(WidgetTester t) async {
+      webFocus.requestFocus();
+      await t.pump();
+      webFocus.unfocus(disposition: UnfocusDisposition.scope);
+      await t.pump();
+      expect(FocusManager.instance.primaryFocus, isA<FocusScopeNode>());
+    }
+
+    testWidgets('after Esc from the web view, Cmd+F still works', (t) async {
+      await pumpScreen(t);
+      await doubleTap(t, card('/r/A/a.stl'));
+      await webViewTakesFocus(t);
+      webKey!('Escape');
+      await t.pump();
+      await t.pump();
+      expect(state.viewerOpen, isFalse);
+      await cmdF(t);
+      expect(searchFocused(t), isTrue);
+    });
+
+    testWidgets('after Back, Cmd+F still works', (t) async {
+      await pumpScreen(t);
+      await doubleTap(t, card('/r/A/a.stl'));
+      await webViewTakesFocus(t);
+      await t.tap(find.byKey(const ValueKey('viewer-back')));
+      await t.pump();
+      await t.pump();
+      await cmdF(t);
+      expect(searchFocused(t), isTrue);
     });
 
     double gridOffset(WidgetTester t) => t

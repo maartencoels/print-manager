@@ -71,6 +71,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
     super.initState();
     state.addListener(_syncField);
     state.addListener(_syncRenaming);
+    state.addListener(_syncViewer);
     state.clashResolver = (name, {required isFolder, required more}) =>
         showClashDialog(context, name, isFolder: isFolder, more: more);
     _focus.addListener(_reclaimFocus);
@@ -80,6 +81,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
   void dispose() {
     state.removeListener(_syncField);
     state.removeListener(_syncRenaming);
+    state.removeListener(_syncViewer);
     state.clashResolver = null;
     _timer?.cancel();
     _controller.dispose();
@@ -109,6 +111,17 @@ class _BrowserScreenState extends State<BrowserScreen> {
       _screenFocus.requestFocus();
     }
     _wasRenaming = now;
+  }
+
+  bool _wasViewing = false;
+
+  /// Hands focus back to the screen when the viewer closes (Back, Esc, or
+  /// Esc forwarded from the WebView, which held the keyboard), so Cmd+F and
+  /// Esc keep working. The search field keeps focus if it has it.
+  void _syncViewer() {
+    final now = state.viewerOpen;
+    if (_wasViewing && !now && !_focus.hasFocus) _screenFocus.requestFocus();
+    _wasViewing = now;
   }
 
   /// True while a text field (search or inline rename) has focus; organizer
