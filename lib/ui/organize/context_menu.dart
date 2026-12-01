@@ -6,13 +6,13 @@ import '../../organize/names.dart';
 import '../../platform/file_actions.dart';
 import '../action_toolbar.dart';
 
-enum _Cmd { open, reveal, copy, paste, rename, newFolder, trash }
+enum _Cmd { open, reveal, copy, paste, moveHere, rename, newFolder, trash }
 
 /// Right-click menu. [target] is the clicked item (null = empty grid space).
 /// An unselected target replaces the selection; a selected one keeps it.
-/// [allowPaste] / [allowNewFolder] act on [target] when it is a folder,
-/// otherwise on the open folder. Rename uses [rename] (default: inline rename
-/// on the grid card).
+/// [allowPaste] (Paste and Move here) / [allowNewFolder] act on [target] when
+/// it is a folder, otherwise on the open folder. Rename uses [rename]
+/// (default: inline rename on the grid card).
 Future<void> showEntryMenu(
   BuildContext context,
   Offset position,
@@ -55,8 +55,10 @@ Future<void> showEntryMenu(
       item(_Cmd.reveal, 'Show in Finder'),
       if (!isRoot) item(_Cmd.copy, 'Copy'),
     ],
-    if (allowPaste)
+    if (allowPaste) ...[
       item(_Cmd.paste, 'Paste', enabled: state.pasteboardHasFiles),
+      item(_Cmd.moveHere, 'Move here', enabled: state.pasteboardHasFiles),
+    ],
     if (target != null && !isRoot && editable.length == 1)
       item(_Cmd.rename, 'Rename'),
     if (allowNewFolder) item(_Cmd.newFolder, 'New Folder'),
@@ -92,6 +94,8 @@ Future<void> showEntryMenu(
       await state.copyPaths(editable);
     case _Cmd.paste:
       if (dest != null) await state.pasteInto(dest);
+    case _Cmd.moveHere:
+      if (dest != null) await state.pasteInto(dest, move: true);
     case _Cmd.rename:
       final path = editable.first;
       await (rename ?? (x) async => state.startRename(x))(path);

@@ -23,8 +23,8 @@ Future<void> guardFileAction(
 }
 
 /// Open / Show in Finder for [AppState.actionTargets]; Copy, Rename and Move
-/// to Trash for the explicit selection; Paste and New Folder for the open
-/// folder. Acts on the path only; needs no index record.
+/// to Trash for the explicit selection; Paste, Move here and New Folder for
+/// the open folder. Acts on the path only; needs no index record.
 class ActionToolbar extends StatefulWidget {
   const ActionToolbar({super.key, required this.state, required this.actions});
 
@@ -112,6 +112,14 @@ class _ActionToolbarState extends State<ActionToolbar>
                   onPressed: searching || !state.pasteboardHasFiles
                       ? null
                       : () => state.paste(),
+                ),
+                IconButton(
+                  key: const ValueKey('action-move-here'),
+                  tooltip: 'Move here',
+                  icon: const Icon(Icons.drive_file_move_outline),
+                  onPressed: searching || !state.pasteboardHasFiles
+                      ? null
+                      : () => state.paste(move: true),
                 ),
                 IconButton(
                   key: const ValueKey('action-new-folder'),

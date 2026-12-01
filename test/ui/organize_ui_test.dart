@@ -489,6 +489,7 @@ void main() {
         bool enabled(String k) =>
             t.widget<IconButton>(find.byKey(ValueKey(k))).onPressed != null;
         expect(enabled('action-paste'), isFalse);
+        expect(enabled('action-move-here'), isFalse);
         expect(enabled('action-new-folder'), isTrue);
         expect(enabled('action-rename'), isFalse);
         expect(enabled('action-trash'), isFalse);
@@ -497,6 +498,7 @@ void main() {
         await t.runAsync(state.refreshPasteboard);
         await t.pump();
         expect(enabled('action-paste'), isTrue);
+        expect(enabled('action-move-here'), isTrue);
 
         state.select('$r/a.stl');
         await t.pump();
@@ -510,6 +512,7 @@ void main() {
         state.setQuery('a');
         await t.pump();
         expect(enabled('action-paste'), isFalse);
+        expect(enabled('action-move-here'), isFalse);
         expect(enabled('action-new-folder'), isFalse);
         expect(enabled('action-rename'), isFalse);
       },
@@ -529,6 +532,26 @@ void main() {
         ['$r/a.stl'],
       ]);
       expect(enabled('action-paste'), isTrue);
+    });
+
+    testWidgets('Move here moves root items and copies outside ones', (
+      t,
+    ) async {
+      await boot(t);
+      expect(find.byTooltip('Move here'), findsOneWidget);
+      late String out;
+      await t.runAsync(() async {
+        out = (await makeTree({'x.stl': 'x'})).resolveSymbolicLinksSync();
+      });
+      pasteboard = ['$r/Sub/c.stl', '$out/x.stl'];
+      await t.runAsync(state.refreshPasteboard);
+      await t.pump();
+      await t.tap(find.byKey(const ValueKey('action-move-here')));
+      await settle(t);
+      expect(File('$r/c.stl').existsSync(), isTrue);
+      expect(File('$r/Sub/c.stl').existsSync(), isFalse);
+      expect(File('$r/x.stl').existsSync(), isTrue);
+      expect(File('$out/x.stl').existsSync(), isTrue);
     });
 
     testWidgets('Cancel calls cancelCurrent via the screen bar', (t) async {
@@ -591,13 +614,17 @@ void main() {
         'Show in Finder',
         'Copy',
         'Paste',
+        'Move here',
         'Rename',
         'Move to Trash',
       ]);
       expect(menuEnabled(t, 'Paste'), isFalse);
+      expect(menuEnabled(t, 'Move here'), isFalse);
     });
 
-    testWidgets('empty grid space offers Paste and New Folder only', (t) async {
+    testWidgets('empty grid space offers Paste, Move here and New Folder', (
+      t,
+    ) async {
       await boot(t);
       final grid = find.byType(GridView);
       await t.tapAt(
@@ -606,10 +633,12 @@ void main() {
       );
       await t.pump();
       await t.pump();
-      expect(menuLabels(t), ['Paste', 'New Folder']);
+      expect(menuLabels(t), ['Paste', 'Move here', 'New Folder']);
     });
 
-    testWidgets('search result menu has no Paste or New Folder', (t) async {
+    testWidgets('search result menu has no Paste, Move here or New Folder', (
+      t,
+    ) async {
       await boot(t);
       state.setQuery('a');
       await t.pump();
@@ -662,6 +691,54 @@ void main() {
       expect(File('$r/Sub/x.stl').existsSync(), isTrue);
     });
 
+    testWidgets('Move here on a folder card moves into that folder', (t) async {
+      await boot(t);
+      pasteboard = ['$r/a.stl'];
+      await rightClick(t, find.byKey(ValueKey('card:$r/Sub')));
+      expect(menuEnabled(t, 'Move here'), isTrue);
+      await t.pumpAndSettle();
+      await t.tap(find.text('Move here'));
+      await settle(t);
+      expect(File('$r/Sub/a.stl').existsSync(), isTrue);
+      expect(File('$r/a.stl').existsSync(), isFalse);
+    });
+
+    testWidgets('Move here on empty grid space moves into the open folder', (
+      t,
+    ) async {
+      await boot(t);
+      pasteboard = ['$r/Sub/c.stl'];
+      final grid = find.byType(GridView);
+      await t.tapAt(
+        t.getRect(grid).bottomCenter - const Offset(0, 20),
+        buttons: kSecondaryButton,
+      );
+      await t.pump();
+      await t.pump();
+      await t.pumpAndSettle();
+      await t.tap(find.text('Move here'));
+      await settle(t);
+      expect(File('$r/c.stl').existsSync(), isTrue);
+      expect(File('$r/Sub/c.stl').existsSync(), isFalse);
+    });
+
+    testWidgets('tree row Move here copies sources outside the root', (
+      t,
+    ) async {
+      await boot(t);
+      late String out;
+      await t.runAsync(() async {
+        out = (await makeTree({'x.stl': 'x'})).resolveSymbolicLinksSync();
+      });
+      pasteboard = ['$out/x.stl'];
+      await rightClick(t, find.byKey(ValueKey('tree:$r/Sub')));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Move here'));
+      await settle(t);
+      expect(File('$r/Sub/x.stl').existsSync(), isTrue);
+      expect(File('$out/x.stl').existsSync(), isTrue);
+    });
+
     testWidgets('tree row New Folder creates inside that folder', (t) async {
       await boot(t);
       await rightClick(t, find.byKey(ValueKey('tree:$r/Sub')));
@@ -670,6 +747,7 @@ void main() {
         'Show in Finder',
         'Copy',
         'Paste',
+        'Move here',
         'Rename',
         'New Folder',
         'Move to Trash',
