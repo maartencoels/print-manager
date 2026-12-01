@@ -1,7 +1,6 @@
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:print_browser/app/app_state.dart';
 import 'package:print_browser/app/cache.dart';
@@ -159,7 +158,7 @@ void main() {
     await t.pump(const Duration(milliseconds: 200));
     await t.pump();
     await t.tap(find.byKey(const ValueKey('result:/r/Other/deep.stl')));
-    await t.pump(kDoubleTapTimeout); // a model row also waits for a double tap
+    await t.pump();
     expect(find.byKey(const ValueKey('action-open')), findsOneWidget);
     await t.tap(find.byKey(const ValueKey('action-open')));
     await t.pump();
@@ -242,10 +241,8 @@ void main() {
     await t.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
     await t.tap(card('m1.stl'));
     await t.tap(card('m3.stl'));
-    // Model cards wait for a possible double tap; modifiers are read when
-    // the tap resolves, so hold them until then.
-    await t.pump(const Duration(milliseconds: 500));
     await t.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+    await t.pump(const Duration(milliseconds: 500));
     expect(state.selection, {'/r/Cat/Proj/m1.stl', '/r/Cat/Proj/m3.stl'});
     expect(find.text('2 items selected'), findsOneWidget);
     for (final n in ['m1.stl', 'm3.stl']) {
@@ -257,8 +254,8 @@ void main() {
     await t.pump(const Duration(milliseconds: 500));
     await t.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
     await t.tap(card('m3.stl'));
-    await t.pump(const Duration(milliseconds: 500));
     await t.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await t.pump(const Duration(milliseconds: 500));
     expect(state.selection, {
       '/r/Cat/Proj/m1.stl',
       '/r/Cat/Proj/m2.stl',

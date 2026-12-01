@@ -1,23 +1,17 @@
 import 'dart:io';
 
+import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:print_browser/app/app_state.dart';
 import 'package:print_browser/app/settings.dart';
 import 'package:print_browser/core/file_kind.dart';
 import 'package:print_browser/index/index_db.dart';
-import 'package:print_browser/server/local_server.dart';
 import 'package:print_browser/server/server_status.dart';
 import 'package:print_browser/ui/browser_screen.dart';
 
 import '../fixtures/fakes.dart';
-
-class FakeServer implements LocalServer {
-  @override
-  Uri viewerUri(String f) => Uri.parse('http://x/viewer?f=$f');
-  @override
-  dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
-}
 
 void main() {
   late Directory tmp;
@@ -98,6 +92,50 @@ void main() {
     expect(header, findsOneWidget);
     expect(find.text('WEB http://x/viewer?f=/r/A/a.stl'), findsOneWidget);
     expect(card('/r/A/b.3mf'), findsNothing); // grid is replaced
+  });
+
+  testWidgets('cmd-click on a model card toggles selection at once', (t) async {
+    await pumpScreen(t);
+    state.select('/r/A/a.stl');
+    await t.pump();
+    await t.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+    await t.tap(card('/r/A/c.stl'));
+    await t.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+    await t.pump();
+    expect(state.selection, {'/r/A/a.stl', '/r/A/c.stl'});
+  });
+
+  testWidgets('a quick double click on a model opens the viewer', (t) async {
+    await pumpScreen(t);
+    await t.tap(card('/r/A/b.3mf'));
+    await t.pump(const Duration(milliseconds: 100));
+    await t.tap(card('/r/A/b.3mf'));
+    await t.pump();
+    expect(state.viewerPath, '/r/A/b.3mf');
+  });
+
+  testWidgets('two clicks further apart than the timeout only select', (
+    t,
+  ) async {
+    await pumpScreen(t);
+    await t.tap(card('/r/A/b.3mf'));
+    await t.pump(kDoubleTapTimeout + const Duration(milliseconds: 50));
+    await t.tap(card('/r/A/b.3mf'));
+    await t.pump();
+    expect(state.viewerOpen, isFalse);
+    expect(state.selectedPath, '/r/A/b.3mf');
+  });
+
+  testWidgets('clicks on two different cards are not a double click', (
+    t,
+  ) async {
+    await pumpScreen(t);
+    await t.tap(card('/r/A/a.stl'));
+    await t.pump(const Duration(milliseconds: 50));
+    await t.tap(card('/r/A/c.stl'));
+    await t.pump();
+    expect(state.viewerOpen, isFalse);
+    expect(state.selectedPath, '/r/A/c.stl');
   });
 
   testWidgets('double-click on a folder still opens the folder', (t) async {

@@ -1,7 +1,6 @@
 import 'dart:io';
 
 import 'package:flutter/services.dart';
-import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:print_browser/app/app_state.dart';
@@ -133,7 +132,7 @@ void main() {
     await pumpScreen(t);
     await type(t, 'holder');
     await t.tap(find.byKey(const ValueKey('result:/r/Other/holder_clip.stl')));
-    await t.pump(kDoubleTapTimeout); // a model row also waits for a double tap
+    await t.pump();
     expect(state.selectedPath, '/r/Other/holder_clip.stl');
     expect(
       find.descendant(

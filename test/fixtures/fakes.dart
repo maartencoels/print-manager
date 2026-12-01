@@ -2,6 +2,16 @@ import 'package:print_browser/core/file_kind.dart';
 import 'package:print_browser/index/indexer.dart';
 import 'package:print_browser/index/records.dart';
 import 'package:print_browser/platform/file_actions.dart';
+import 'package:print_browser/server/local_server.dart';
+
+class FakeServer implements LocalServer {
+  @override
+  Uri viewerUri(String f) => Uri.parse('http://x/viewer?f=$f');
+  @override
+  Uri fileUri(String f) => Uri.parse('http://x/file?p=$f');
+  @override
+  dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
+}
 
 class FakeActions implements FileActions {
   final calls = <String>[];

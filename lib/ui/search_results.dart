@@ -7,6 +7,7 @@ import '../index/records.dart';
 import '../library/project_detection.dart';
 import '../platform/file_actions.dart';
 import 'entry_grid.dart';
+import 'double_click.dart';
 import 'organize/context_menu.dart';
 import 'organize/drag_payload.dart';
 
@@ -69,19 +70,16 @@ class _ResultRow extends StatelessWidget {
         ? fileCountLabel(state.fileCount(entry.path))
         : (rel == '.' ? null : rel);
 
+    List<String> visible() => [for (final h in state.searchResults) h.path];
     final row = GestureDetector(
       key: ValueKey('result:${entry.path}'),
       behavior: HitTestBehavior.opaque,
-      onTap: () => selectWithModifiers(state, entry.path, [
-        for (final h in state.searchResults) h.path,
-      ]),
-      onDoubleTap: isFolder
-          ? () => state.openFolder(entry.path)
-          : isModelKind(entry.kind)
-          ? () => state.openViewer(entry.path, [
-              for (final h in state.searchResults) h.path,
-            ])
-          : null,
+      onTapUp: clickHandler(
+        state,
+        entry.path,
+        onClick: () => selectWithModifiers(state, entry.path, visible()),
+        onDoubleClick: doubleClickAction(state, entry, visible),
+      ),
       onSecondaryTapUp: (d) => showEntryMenu(
         context,
         d.globalPosition,

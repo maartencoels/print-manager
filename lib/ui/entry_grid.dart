@@ -8,6 +8,7 @@ import '../core/file_kind.dart';
 import '../index/records.dart';
 import '../library/project_detection.dart';
 import '../platform/file_actions.dart';
+import 'double_click.dart';
 import 'organize/context_menu.dart';
 import 'organize/drag_payload.dart';
 import 'organize/rename_field.dart';
@@ -198,18 +199,15 @@ class _Card extends StatelessWidget {
     final selected = state.isSelected(entry.path);
     final role = isFolder ? state.roleOf(entry.path) : FolderRole.plain;
     final dropTarget = isFolder && !state.includeSubfolders;
+    List<String> visible() => [for (final e in state.gridEntries) e.path];
     Widget card(bool highlighted) => GestureDetector(
       key: ValueKey('card:${entry.path}'),
-      onTap: () => selectWithModifiers(state, entry.path, [
-        for (final e in state.gridEntries) e.path,
-      ]),
-      onDoubleTap: isFolder
-          ? () => state.openFolder(entry.path)
-          : isModelKind(entry.kind)
-          ? () => state.openViewer(entry.path, [
-              for (final e in state.gridEntries) e.path,
-            ])
-          : null,
+      onTapUp: clickHandler(
+        state,
+        entry.path,
+        onClick: () => selectWithModifiers(state, entry.path, visible()),
+        onDoubleClick: doubleClickAction(state, entry, visible),
+      ),
       onSecondaryTapUp: (d) => showEntryMenu(
         context,
         d.globalPosition,

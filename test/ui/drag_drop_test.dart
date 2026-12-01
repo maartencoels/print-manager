@@ -118,7 +118,6 @@ void main() {
       await g.cancel();
     }
     await t.pump();
-    await t.pump(kDoubleTapTimeout + const Duration(milliseconds: 50));
   }
 
   Future<void> settle(WidgetTester t) async {
@@ -130,11 +129,10 @@ void main() {
     }
   }
 
-  /// Folder and model cards have a double-tap recognizer, which leaves a
-  /// timer after a pointer down and holds a tap until the double-tap
-  /// timeout; let both expire.
+  /// A folder card's double-tap recognizer leaves a short timer after a
+  /// pointer down; let it expire before the test ends.
   Future<void> flushTapTimers(WidgetTester t) =>
-      t.pump(kDoubleTapTimeout + const Duration(milliseconds: 50));
+      t.pump(const Duration(milliseconds: 100));
 
   Finder card(String rel) => find.byKey(ValueKey('card:$r/$rel'));
   Finder row(String rel) => find.byKey(ValueKey('tree:$r/$rel'));
@@ -219,7 +217,6 @@ void main() {
       findsOneWidget,
     );
     await g.cancel();
-    await flushTapTimers(t);
   });
 
   testWidgets('a folder hovering itself or its descendant is not highlighted', (
@@ -356,7 +353,6 @@ void main() {
       await g.up();
       await t.pump();
       await settle(t);
-      await flushTapTimers(t);
       expect(File('$r/Sub/a.stl').existsSync(), isTrue);
     });
   });

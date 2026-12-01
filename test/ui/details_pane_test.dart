@@ -9,21 +9,11 @@ import 'package:print_browser/index/index_db.dart';
 import 'package:print_browser/index/records.dart';
 import 'package:print_browser/library/project_detection.dart';
 import 'package:print_browser/platform/file_actions.dart';
-import 'package:print_browser/server/local_server.dart';
 import 'package:print_browser/server/server_status.dart';
 import 'package:print_browser/ui/details_pane.dart';
 
 import '../fixtures/fakes.dart';
 import '../fixtures/fixtures.dart';
-
-class FakeServer implements LocalServer {
-  @override
-  Uri viewerUri(String f) => Uri.parse('http://x/viewer?f=$f');
-  @override
-  Uri fileUri(String f) => Uri.parse('http://x/file?p=$f');
-  @override
-  dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
-}
 
 void main() {
   late Directory tmp;
