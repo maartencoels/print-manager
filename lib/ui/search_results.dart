@@ -1,3 +1,4 @@
+import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
@@ -15,10 +16,82 @@ const _maxMatchedLines = 3;
 
 /// Lazily built list of [AppState.searchResults], replacing the folder grid
 /// while a query is active.
-class SearchResults extends StatelessWidget {
+///
+/// The scroll offset survives the list being swapped out for the large
+/// viewer, and when the list appears with a selection (closing the viewer)
+/// that row is scrolled into view.
+class SearchResults extends StatefulWidget {
   const SearchResults({super.key, required this.state, this.actions});
   final AppState state;
   final FileActions? actions;
+
+  @override
+  State<SearchResults> createState() => _SearchResultsState();
+}
+
+class _SearchResultsState extends State<SearchResults> {
+  static const _padding = 12.0;
+  static const _maxRevealFrames = 10;
+
+  final _scroll = ScrollController();
+
+  /// Attached to the row of [_revealPath] so it can be found once built.
+  final _revealKey = GlobalKey();
+  String? _revealPath;
+
+  AppState get state => widget.state;
+
+  @override
+  void initState() {
+    super.initState();
+    _revealPath = state.selectedPath;
+    if (_revealPath != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _reveal(0));
+    }
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  /// Scrolls [_revealPath]'s row to the top unless it is already fully
+  /// visible. Rows differ in height and are built lazily, so an unbuilt row
+  /// is approached by jumping to its estimated offset and retrying on the
+  /// next frame.
+  void _reveal(int frame) {
+    final path = _revealPath;
+    if (!mounted || path == null || !_scroll.hasClients) return;
+    final pos = _scroll.position;
+    final box = _revealKey.currentContext?.findRenderObject();
+    if (box != null) {
+      final viewport = RenderAbstractViewport.of(box);
+      final top = viewport.getOffsetToReveal(box, 0).offset;
+      final bottom = viewport.getOffsetToReveal(box, 1).offset;
+      if (pos.pixels > top || pos.pixels < bottom) {
+        _scroll.jumpTo(
+          (top - _padding).clamp(pos.minScrollExtent, pos.maxScrollExtent),
+        );
+      }
+      _revealPath = null;
+      return;
+    }
+    final hits = state.searchResults;
+    final i = hits.indexWhere((h) => h.path == path);
+    if (i < 0 || frame >= _maxRevealFrames) {
+      _revealPath = null;
+      return;
+    }
+    final extent = pos.maxScrollExtent + pos.viewportDimension - 2 * _padding;
+    _scroll.jumpTo(
+      (_padding + extent * i / hits.length).clamp(
+        pos.minScrollExtent,
+        pos.maxScrollExtent,
+      ),
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) => _reveal(frame + 1));
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -31,10 +104,20 @@ class SearchResults extends StatelessWidget {
           behavior: HitTestBehavior.opaque,
           onTap: state.clearSelection,
           child: ListView.builder(
-            padding: const EdgeInsets.all(12),
+            key: PageStorageKey('search-results:${state.query.trim()}'),
+            controller: _scroll,
+            padding: const EdgeInsets.all(_padding),
             itemCount: hits.length,
-            itemBuilder: (context, i) =>
-                _ResultRow(state: state, hit: hits[i], actions: actions),
+            itemBuilder: (context, i) {
+              final row = _ResultRow(
+                state: state,
+                hit: hits[i],
+                actions: widget.actions,
+              );
+              return hits[i].path == _revealPath
+                  ? KeyedSubtree(key: _revealKey, child: row)
+                  : row;
+            },
           ),
         );
       },

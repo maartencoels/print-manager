@@ -422,5 +422,71 @@ void main() {
       expect(card('/r/Many/m00.stl'), findsNothing);
       expect(gridOffset(t), greaterThan(0));
     });
+    group('search results', () {
+      Finder row(String path) => find.byKey(ValueKey('result:$path'));
+      final list = find
+          .descendant(
+            of: find.byWidgetPredicate(
+              (w) => w is ListView && w.padding == const EdgeInsets.all(12),
+            ),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      double listOffset(WidgetTester t) =>
+          t.state<ScrollableState>(list).position.pixels;
+
+      Future<void> manyResults(WidgetTester t) async {
+        for (var i = 0; i < 60; i++) {
+          db.upsert(
+            rec('/r/Many/q${i.toString().padLeft(2, '0')}.stl', FileKind.stl),
+          );
+        }
+        db.upsert(rec('/r/Many', FileKind.folder));
+        await pumpScreen(t);
+        await search(t, 'q');
+      }
+
+      testWidgets('closing keeps the scroll offset when not stepped', (
+        t,
+      ) async {
+        await manyResults(t);
+        t.state<ScrollableState>(list).position.jumpTo(300);
+        await t.pump();
+        final target = state.searchResults
+            .map((h) => h.path)
+            .firstWhere((p) => t.any(row(p)) && t.getRect(row(p)).top > 200);
+        await doubleTap(t, row(target));
+        expect(state.viewerPath, target);
+        await t.sendKeyEvent(LogicalKeyboardKey.escape);
+        await t.pump();
+        await t.pump();
+        expect(listOffset(t), 300);
+        expect(state.selectedPath, target);
+      });
+
+      testWidgets('closing scrolls the shown model into view', (t) async {
+        await manyResults(t);
+        final first = state.searchResults.first.path;
+        await doubleTap(t, row(first));
+        final last = state.viewerList.last;
+        expect(row(last), findsNothing);
+        for (var i = 0; i < state.viewerList.length; i++) {
+          await t.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+        }
+        await t.pump();
+        expect(state.viewerPath, last);
+
+        await t.sendKeyEvent(LogicalKeyboardKey.escape);
+        await t.pump();
+        await t.pump();
+        await t.pump();
+        expect(row(last), findsOneWidget);
+        final viewport = t.getRect(list);
+        final r = t.getRect(row(last));
+        expect(r.top, greaterThanOrEqualTo(viewport.top));
+        expect(r.bottom, lessThanOrEqualTo(viewport.bottom));
+        expect(listOffset(t), greaterThan(0));
+      });
+    });
   });
 }
