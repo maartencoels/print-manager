@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
@@ -21,7 +22,10 @@ import 'ui/card_colors.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  final support = (await getApplicationSupportDirectory()).path;
+  // Debug builds keep their own settings and cache, apart from release.
+  final appSupport = (await getApplicationSupportDirectory()).path;
+  final support = kDebugMode ? p.join(appSupport, 'dev') : appSupport;
+  Directory(support).createSync(recursive: true);
   final settingsFile = File(p.join(support, 'settings.json'));
   final settings = await Settings.load(settingsFile);
   final bridge = NativeBridge();
