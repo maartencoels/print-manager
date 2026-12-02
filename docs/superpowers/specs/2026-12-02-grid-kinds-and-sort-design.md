@@ -25,9 +25,10 @@ last modified, ascending or descending.
    - **File**: a plain flat card with smaller corner radius and a type tag
      (`STL`, `3MF`, `PDF`, `PNG`, …, the upper-cased extension) in the corner of
      the thumbnail.
-2. A fixed order in the (non-recursive) grid: **folders, then projects, then
-   files**. No toggle, no section headings — the card shapes carry the
-   distinction.
+2. A fixed order in the (non-recursive) grid: **folders and projects
+   together, then files** (same order as Finder and the tree; changed by the
+   user 2026-12-02 after trying folders → projects → files). No toggle, no
+   section headings — the card shapes carry the distinction.
 3. A sort control in the grid toolbar with four choices:
    Name A→Z (default), Name Z→A, Modified newest first, Modified oldest first.
    Sorting applies within each of the three groups.
@@ -102,8 +103,8 @@ The user picked 1.
 
 ### Grid order
 
-- Non-recursive view: folders (`category`, `plain`, `part`), then projects,
-  then files; each group sorted by the current sort.
+- Non-recursive view: folders of any role (`category`, `plain`, `part`,
+  `project`) together, then files; each group sorted by the current sort.
 - "Include subfolders" view shows files only (unchanged); the sort applies.
 - Sort keys: name is case-insensitive (as today). Modified: files use their
   `mtime`; folders and projects use **newest mtime** from the index. Ties
@@ -144,10 +145,18 @@ Same grid cell size as today (max 180 wide, 200 tall).
 ## Decided by the user
 
 - Direction B (distinct shapes per kind).
-- Always folders → projects → files; no group-by toggle.
+- Always folders (incl. projects) → files; no group-by toggle.
 - Sort: Name and Modified, ascending and descending; no Created.
 - Folder/project "modified" = newest file anywhere inside.
 - Work done at index time.
+
+## Card colours (decided by the user, 2026-12-02)
+
+After trying the scheme-derived colours, the user picked option E "sand and
+teal" from a set of mockups: folders in muted sand, projects in teal, files
+white with a slate edge. These are fixed light and dark values in a
+`CardColors` theme extension (`lib/ui/card_colors.dart`); selection and drop
+highlight still use the app's `ColorScheme`.
 
 ## Calls made by Claude (user may correct)
 

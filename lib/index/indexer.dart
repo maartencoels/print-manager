@@ -13,6 +13,7 @@ import '../formats/stl.dart';
 import '../formats/three_mf.dart';
 import '../library/project_detection.dart';
 import '../thumbnails/renderer.dart';
+import 'folder_info.dart';
 import 'index_db.dart';
 import 'records.dart';
 
@@ -97,6 +98,7 @@ class Indexer {
 
   Map<String, bool> _overrides;
   Map<String, FolderRole>? _lastRoles;
+  Map<String, FolderInfo>? _lastInfo;
   final _changes = StreamController<void>.broadcast();
   Future<void> _tail = Future.value();
   bool _disposed = false;
@@ -432,12 +434,14 @@ class Indexer {
 
     // Folder thumbnails. Subtrees are contiguous in path order.
     final entries = [...all]..sort((a, b) => a.path.compareTo(b.path));
+    final thumbs = <String, String?>{};
     for (final f in all) {
       if (f.kind != FileKind.folder) continue;
       final role = roles[f.path];
       final want = (role == FolderRole.project || role == FolderRole.category)
           ? _pickThumb(entries, f.path)
           : null;
+      thumbs[f.path] = want;
       if (want != f.thumbPath) {
         db.upsert(
           EntryRecord(
@@ -452,6 +456,24 @@ class Indexer {
         );
         changed = true;
       }
+    }
+
+    // Folder info (mosaic, newest mtime, project count). The root is never
+    // shown as a card, so it gets no row.
+    final infos = computeFolderInfo(all, roles, thumbs)..remove(root);
+    final last = _lastInfo ??= db.folderInfos();
+    final changedInfos = <String, FolderInfo>{
+      for (final e in infos.entries)
+        if (last[e.key] != e.value) e.key: e.value,
+    };
+    final removedInfos = [
+      for (final k in last.keys)
+        if (!infos.containsKey(k)) k,
+    ];
+    if (changedInfos.isNotEmpty || removedInfos.isNotEmpty) {
+      db.putFolderInfos(changedInfos, removedInfos);
+      _lastInfo = infos;
+      changed = true;
     }
     return changed;
   }
@@ -484,13 +506,7 @@ class Indexer {
       if (!e.path.startsWith(prefix)) break;
       final thumb = e.thumbPath;
       if (thumb == null) continue;
-      final rank = switch (e.kind) {
-        FileKind.image =>
-          e.name.toLowerCase().contains('preview_featured') ? 0 : 1,
-        FileKind.threeMf => 2,
-        FileKind.stl => 3,
-        _ => 99,
-      };
+      final rank = thumbRank(e);
       if (rank < bestRank) {
         bestRank = rank;
         best = thumb;

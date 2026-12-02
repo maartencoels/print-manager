@@ -17,6 +17,7 @@ import 'platform/native_bridge.dart';
 import 'server/local_server.dart';
 import 'server/server_status.dart';
 import 'ui/browser_screen.dart';
+import 'ui/card_colors.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -152,6 +153,7 @@ class _PrintBrowserAppState extends State<PrintBrowserApp> {
       title: 'Print Browser',
       theme: ThemeData(
         colorScheme: ColorScheme.fromSeed(seedColor: Colors.indigo),
+        extensions: const [CardColors.light],
       ),
       home: BrowserScreen(
         state: widget.state,

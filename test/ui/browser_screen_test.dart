@@ -6,6 +6,7 @@ import 'package:print_browser/app/app_state.dart';
 import 'package:print_browser/app/cache.dart';
 import 'package:print_browser/app/settings.dart';
 import 'package:print_browser/core/file_kind.dart';
+import 'package:print_browser/index/folder_info.dart';
 import 'package:print_browser/index/index_db.dart';
 import 'package:print_browser/index/indexer.dart';
 import 'package:print_browser/library/project_detection.dart';
@@ -214,6 +215,73 @@ void main() {
       find.descendant(of: card, matching: find.byType(Image)),
       findsOneWidget,
     );
+    expect(
+      find.descendant(
+        of: card,
+        matching: find.byKey(const ValueKey('face:project')),
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('category card shows project count', (t) async {
+    db.putFolderInfos({
+      '/r/Cat': const FolderInfo(mosaic: [], newestMs: 1, projectCount: 1),
+    }, []);
+    await pumpScreen(t);
+    final card = find.byKey(const ValueKey('card:/r/Cat'));
+    expect(
+      find.descendant(
+        of: card,
+        matching: find.byKey(const ValueKey('face:folder')),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: card, matching: find.text('1 project')),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('file card shows size and tag', (t) async {
+    await pumpScreen(t);
+    final card = find.byKey(const ValueKey('card:/r/loose.stl'));
+    expect(
+      find.descendant(
+        of: card,
+        matching: find.byKey(const ValueKey('face:file')),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: card, matching: find.text('STL')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: card, matching: find.text('1 B')),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('rename field shows on folder, project and file cards', (
+    t,
+  ) async {
+    await pumpScreen(t);
+    state.openFolder('/r/Cat');
+    await t.pump();
+    state.startRename('/r/Cat/Proj');
+    await t.pump();
+    expect(find.byKey(const ValueKey('rename:/r/Cat/Proj')), findsOneWidget);
+    state.endRename();
+    state.openFolder('/r');
+    await t.pump();
+    for (final path in ['/r/Other', '/r/loose.stl']) {
+      state.startRename(path);
+      await t.pump();
+      expect(find.byKey(ValueKey('rename:$path')), findsOneWidget);
+      state.endRename();
+      await t.pump();
+    }
   });
 
   testWidgets('tap selects, double-tap opens folder and refreshes', (t) async {
@@ -246,9 +314,9 @@ void main() {
     expect(state.selection, {'/r/Cat/Proj/m1.stl', '/r/Cat/Proj/m3.stl'});
     expect(find.text('2 items selected'), findsOneWidget);
     for (final n in ['m1.stl', 'm3.stl']) {
-      expect(_borderWidth(t, card(n)), 2);
+      expect(_hasRing(card(n)), findsOneWidget);
     }
-    expect(_borderWidth(t, card('m2.stl')), 1);
+    expect(_hasRing(card('m2.stl')), findsNothing);
 
     await t.tap(card('m1.stl'));
     await t.pump(const Duration(milliseconds: 500));
@@ -450,9 +518,7 @@ void main() {
   );
 }
 
-double _borderWidth(WidgetTester t, Finder card) {
-  final c = t.widget<Card>(
-    find.descendant(of: card, matching: find.byType(Card)),
-  );
-  return (c.shape! as RoundedRectangleBorder).side.width;
-}
+Finder _hasRing(Finder card) => find.descendant(
+  of: card,
+  matching: find.byKey(const ValueKey('selection-ring')),
+);

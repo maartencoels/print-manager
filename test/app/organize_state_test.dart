@@ -380,15 +380,17 @@ void main() {
       expect(state.selection, {'$r/A/m.stl'});
     });
 
-    test('newFolderAndRename closes the viewer and renames in the grid',
-        () async {
-      await openOn('m.stl');
-      await state.newFolderAndRename();
-      final f = '$r/A/untitled folder';
-      expect(state.viewerOpen, isFalse);
-      expect(state.renamingPath, f);
-      expect(state.selection, {f});
-    });
+    test(
+      'newFolderAndRename closes the viewer and renames in the grid',
+      () async {
+        await openOn('m.stl');
+        await state.newFolderAndRename();
+        final f = '$r/A/untitled folder';
+        expect(state.viewerOpen, isFalse);
+        expect(state.renamingPath, f);
+        expect(state.selection, {f});
+      },
+    );
 
     test('newFolderAndRename elsewhere leaves the viewer open', () async {
       await setUpState({'A/m.stl': 'm', 'B/': ''});

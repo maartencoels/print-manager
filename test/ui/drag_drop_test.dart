@@ -12,6 +12,7 @@ import 'package:print_browser/index/index_db.dart';
 import 'package:print_browser/organize/file_operations.dart';
 import 'package:print_browser/organize/operation_queue.dart';
 import 'package:print_browser/ui/browser_screen.dart';
+import 'package:print_browser/ui/entry_cards.dart';
 
 import '../fixtures/fakes.dart';
 import '../fixtures/fixtures.dart';
@@ -170,14 +171,17 @@ void main() {
     expect(File('$r/b.stl').existsSync(), isTrue);
   });
 
-  // A drop target is highlighted with primaryContainer: a tree row's
-  // Container or a grid Card.
+  // A drop target is highlighted with a primaryContainer ColoredBox (a tree
+  // row's Container or a folder card body). A selected card's name strip is
+  // also primaryContainer, so it is excluded by key.
   Finder highlights(WidgetTester t) {
     final c = Theme.of(t.element(find.byType(Scaffold).first)).colorScheme;
     return find.byWidgetPredicate(
       (w) =>
-          (w is Container && w.color == c.primaryContainer) ||
-          (w is Card && w.color == c.primaryContainer),
+          // Container(color:) builds a ColoredBox, so this covers tree rows too.
+          (w is ColoredBox &&
+          w.color == c.primaryContainer &&
+          w.key != nameStripKey),
     );
   }
 

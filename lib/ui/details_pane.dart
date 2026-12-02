@@ -12,6 +12,7 @@ import '../index/records.dart';
 import '../library/project_detection.dart';
 import '../platform/file_actions.dart';
 import '../server/server_status.dart';
+import 'format.dart';
 import 'previews/image_preview.dart';
 import 'previews/model_preview.dart';
 import 'previews/pdf_preview.dart';
@@ -109,10 +110,7 @@ class _DetailsPaneState extends State<DetailsPane> {
             '${state.selection.length} items selected',
             style: Theme.of(context).textTheme.titleMedium,
           ),
-          Text(
-            _formatSize(bytes),
-            style: Theme.of(context).textTheme.bodySmall,
-          ),
+          Text(formatSize(bytes), style: Theme.of(context).textTheme.bodySmall),
         ],
       ),
     );
@@ -194,7 +192,7 @@ class _DetailsPaneState extends State<DetailsPane> {
     if (e.kind == FileKind.folder) {
       lines.add('${state.fileCount(e.path)} files');
     } else {
-      lines.add(_formatSize(e.size));
+      lines.add(formatSize(e.size));
     }
     if (e.mtimeMs > 0) {
       lines.add(
@@ -211,15 +209,6 @@ class _DetailsPaneState extends State<DetailsPane> {
         overflow: TextOverflow.ellipsis,
       ),
     ];
-  }
-
-  static String _formatSize(int b) {
-    if (b < 1024) return '$b B';
-    if (b < 1024 * 1024) return '${(b / 1024).toStringAsFixed(1)} kB';
-    if (b < 1024 * 1024 * 1024) {
-      return '${(b / 1024 / 1024).toStringAsFixed(1)} MB';
-    }
-    return '${(b / 1024 / 1024 / 1024).toStringAsFixed(2)} GB';
   }
 
   // ---- actions -----------------------------------------------------------

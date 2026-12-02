@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
 import '../core/file_kind.dart';
+import '../index/folder_info.dart';
 import '../index/index_db.dart';
 import '../index/indexer.dart';
 import '../index/records.dart';
@@ -503,6 +504,7 @@ class AppState extends ChangeNotifier {
       );
     } else {
       final all = db.children(folder).where((e) => !_hidden(e)).toList();
+      // Folders and projects together (as in Finder and the tree), then files.
       out = [
         ..._sorted(all.where((e) => e.kind == FileKind.folder)),
         ..._sorted(all.where((e) => e.kind != FileKind.folder)),
@@ -510,6 +512,8 @@ class AppState extends ChangeNotifier {
     }
     return _gridCache = out;
   }
+
+  FolderInfo? folderInfo(String path) => _db?.folderInfo(path);
 
   bool _hidden(EntryRecord e) => isHiddenName(e.name);
 

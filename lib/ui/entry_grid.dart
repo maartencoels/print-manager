@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:flutter/rendering.dart' show ScrollDirection, SliverConstraints;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -10,18 +8,11 @@ import '../index/records.dart';
 import '../library/project_detection.dart';
 import '../platform/file_actions.dart';
 import 'double_click.dart';
+import 'entry_cards.dart';
+import 'format.dart';
 import 'organize/context_menu.dart';
 import 'organize/drag_payload.dart';
 import 'organize/rename_field.dart';
-
-IconData iconForKind(FileKind k) => switch (k) {
-  FileKind.folder => Icons.folder,
-  FileKind.stl || FileKind.threeMf => Icons.view_in_ar,
-  FileKind.image => Icons.image,
-  FileKind.pdf => Icons.picture_as_pdf,
-  FileKind.text || FileKind.markdown => Icons.description,
-  FileKind.other => Icons.insert_drive_file,
-};
 
 /// Applies a click on [path] to the selection according to the held modifiers:
 /// plain replaces, Cmd toggles, Shift extends from the anchor over [visible].
@@ -228,40 +219,6 @@ class _Toolbar extends StatelessWidget {
   }
 }
 
-/// Thumbnail image for [entry], or a type icon when it has none.
-class EntryThumbnail extends StatelessWidget {
-  const EntryThumbnail({
-    super.key,
-    required this.entry,
-    this.role = FolderRole.plain,
-    this.iconSize = 48,
-  });
-  final EntryRecord entry;
-  final FolderRole role;
-  final double iconSize;
-
-  @override
-  Widget build(BuildContext context) {
-    final isFolder = entry.kind == FileKind.folder;
-    final fallback = Center(
-      child: Icon(
-        isFolder && role != FolderRole.project
-            ? Icons.folder
-            : iconForKind(isFolder ? FileKind.stl : entry.kind),
-        size: iconSize,
-        color: Theme.of(context).colorScheme.onSurfaceVariant,
-      ),
-    );
-    final thumb = entry.thumbPath;
-    if (thumb == null) return fallback;
-    return Image.file(
-      File(thumb),
-      fit: BoxFit.cover,
-      errorBuilder: (_, _, _) => fallback,
-    );
-  }
-}
-
 class _Card extends StatelessWidget {
   const _Card({required this.state, required this.entry, this.actions});
   final AppState state;
@@ -270,12 +227,29 @@ class _Card extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     final isFolder = entry.kind == FileKind.folder;
     final selected = state.isSelected(entry.path);
     final role = isFolder ? state.roleOf(entry.path) : FolderRole.plain;
+    final kind = cardKindOf(entry, role);
+    final info = isFolder ? state.folderInfo(entry.path) : null;
     final dropTarget = isFolder && !state.includeSubfolders;
     List<String> visible() => [for (final e in state.gridEntries) e.path];
+    final title = state.renamingPath == entry.path
+        ? RenameField(
+            key: ValueKey('rename:${entry.path}'),
+            state: state,
+            path: entry.path,
+            name: entry.name,
+            isFolder: isFolder,
+          )
+        : Text(entry.name, maxLines: 1, overflow: TextOverflow.ellipsis);
+    final subtitle = switch (kind) {
+      CardKind.folder when (info?.projectCount ?? 0) > 0 => projectCountLabel(
+        info!.projectCount,
+      ),
+      CardKind.file => formatSize(entry.size),
+      _ => fileCountLabel(state.fileCount(entry.path)),
+    };
     Widget card(bool highlighted) => GestureDetector(
       key: ValueKey('card:${entry.path}'),
       onTapUp: clickHandler(
@@ -292,73 +266,25 @@ class _Card extends StatelessWidget {
         allowPaste: isFolder,
         actions: actions,
       ),
-      child: Card(
-        clipBehavior: Clip.antiAlias,
-        color: highlighted ? scheme.primaryContainer : null,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(8),
-          side: BorderSide(
-            color: selected ? scheme.primary : scheme.outlineVariant,
-            width: selected ? 2 : 1,
-          ),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Expanded(
-              child: EntryThumbnail(entry: entry, role: role),
-            ),
-            Padding(
-              padding: const EdgeInsets.all(8),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (state.renamingPath == entry.path)
-                    RenameField(
-                      key: ValueKey('rename:${entry.path}'),
-                      state: state,
-                      path: entry.path,
-                      name: entry.name,
-                      isFolder: isFolder,
-                    )
-                  else
-                    Text(
-                      entry.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  if (isFolder)
-                    Text(
-                      fileCountLabel(state.fileCount(entry.path)),
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                ],
-              ),
-            ),
-          ],
-        ),
+      child: EntryCardFace(
+        kind: kind,
+        entry: entry,
+        info: info,
+        title: title,
+        subtitle: subtitle,
+        selected: selected,
+        highlighted: highlighted,
       ),
     );
     final feedback = SizedBox(
       width: 120,
       height: 90,
-      child: Card(
-        clipBehavior: Clip.antiAlias,
-        child: Column(
-          children: [
-            Expanded(
-              child: EntryThumbnail(entry: entry, role: role, iconSize: 32),
-            ),
-            Padding(
-              padding: const EdgeInsets.all(4),
-              child: Text(
-                entry.name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-          ],
-        ),
+      child: EntryCardFace(
+        kind: kind,
+        entry: entry,
+        info: info,
+        compact: true,
+        title: Text(entry.name, maxLines: 1, overflow: TextOverflow.ellipsis),
       ),
     );
     return DragSource(
