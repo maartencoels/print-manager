@@ -1,5 +1,8 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:print_browser/core/file_kind.dart';
+import 'package:print_browser/index/folder_info.dart';
 import 'package:print_browser/index/index_db.dart';
 import 'package:print_browser/index/records.dart';
 import 'package:print_browser/library/project_detection.dart';
@@ -181,5 +184,41 @@ void main() {
     db.upsert(rec('/r/two.txt', FileKind.text, text: 'cat cat cat dog'));
     expect(db.search('cat').length, 2);
     expect(db.search('cat', limit: 1).length, 1);
+  });
+
+  group('folder info', () {
+    const info = FolderInfo(mosaic: ['t1', 't2'], newestMs: 7, projectCount: 2);
+
+    test('folder info round-trips', () {
+      db.putFolderInfos({'/r/a': info}, []);
+      expect(db.folderInfo('/r/a'), info);
+      expect(db.folderInfos().length, 1);
+    });
+
+    test('putFolderInfos removes', () {
+      db.putFolderInfos({'/r/a': info}, []);
+      db.putFolderInfos({}, ['/r/a']);
+      expect(db.folderInfo('/r/a'), isNull);
+    });
+
+    test('deleteTree drops folder info below', () {
+      db.putFolderInfos({'/r/a': info, '/r/a/b': info, '/r/ab': info}, []);
+      db.deleteTree('/r/a');
+      expect(db.folderInfo('/r/a'), isNull);
+      expect(db.folderInfo('/r/a/b'), isNull);
+      expect(db.folderInfo('/r/ab'), info);
+    });
+
+    test('reopening keeps folder info', () {
+      final dir = Directory.systemTemp.createTempSync('index_db_test');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final file = '${dir.path}/index.db';
+      final first = IndexDb.open(file);
+      first.putFolderInfos({'/r/a': info}, []);
+      first.close();
+      final second = IndexDb.open(file);
+      addTearDown(second.close);
+      expect(second.folderInfo('/r/a'), info);
+    });
   });
 }

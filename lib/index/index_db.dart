@@ -1,7 +1,10 @@
+import 'dart:convert';
+
 import 'package:sqlite3/sqlite3.dart';
 
 import '../core/file_kind.dart';
 import '../library/project_detection.dart';
+import 'folder_info.dart';
 import 'records.dart';
 
 const _kindCodes = {
@@ -49,21 +52,39 @@ class IndexDb {
         thumb TEXT, project TEXT);
       CREATE INDEX IF NOT EXISTS entries_parent ON entries(parent);
       CREATE TABLE IF NOT EXISTS roles(path TEXT PRIMARY KEY, role INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS folder_info(
+        path TEXT PRIMARY KEY, mosaic TEXT NOT NULL,
+        newest INTEGER NOT NULL, projects INTEGER NOT NULL);
       CREATE VIRTUAL TABLE IF NOT EXISTS entries_fts USING fts5(
         name, segments, body, tokenize='unicode61 remove_diacritics 2');
     ''');
     _loadRoles();
+    _loadFolderInfos();
   }
 
   final Database _db;
   final String? _root;
   final Map<String, FolderRole> _roles = {};
+  final Map<String, FolderInfo> _folderInfos = {};
   int _txDepth = 0;
 
   void _loadRoles() {
     _roles.clear();
     for (final r in _db.select('SELECT path, role FROM roles')) {
       _roles[r['path'] as String] = _roleFrom(r['role'] as int);
+    }
+  }
+
+  void _loadFolderInfos() {
+    _folderInfos.clear();
+    for (final r in _db.select(
+      'SELECT path, mosaic, newest, projects FROM folder_info',
+    )) {
+      _folderInfos[r['path'] as String] = FolderInfo(
+        mosaic: (jsonDecode(r['mosaic'] as String) as List).cast<String>(),
+        newestMs: r['newest'] as int,
+        projectCount: r['projects'] as int,
+      );
     }
   }
 
@@ -148,6 +169,8 @@ class IndexDb {
         [path],
       );
       _db.execute('DELETE FROM entries WHERE $where', [path]);
+      _db.execute('DELETE FROM folder_info WHERE $where', [path]);
+      _folderInfos.removeWhere((p, _) => p == path || p.startsWith('$path/'));
     });
   }
 
@@ -215,6 +238,40 @@ class IndexDb {
         upd.execute([projectOf(path, roles), path]);
       }
       upd.close();
+    });
+  }
+
+  Map<String, FolderInfo> folderInfos() => Map.unmodifiable(_folderInfos);
+
+  FolderInfo? folderInfo(String path) => _folderInfos[path];
+
+  /// Upserts [changed] and deletes [removed] in one transaction.
+  void putFolderInfos(
+    Map<String, FolderInfo> changed,
+    Iterable<String> removed,
+  ) {
+    final gone = removed.toList();
+    transaction(() {
+      final del = _db.prepare('DELETE FROM folder_info WHERE path = ?');
+      for (final p in gone) {
+        del.execute([p]);
+      }
+      del.close();
+      final ins = _db.prepare(
+        'INSERT OR REPLACE INTO folder_info(path, mosaic, newest, projects) '
+        'VALUES (?,?,?,?)',
+      );
+      for (final e in changed.entries) {
+        ins.execute([
+          e.key,
+          jsonEncode(e.value.mosaic),
+          e.value.newestMs,
+          e.value.projectCount,
+        ]);
+      }
+      ins.close();
+      gone.forEach(_folderInfos.remove);
+      _folderInfos.addAll(changed);
     });
   }
 
