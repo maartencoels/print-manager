@@ -106,7 +106,7 @@ class _PrintBrowserAppState extends State<PrintBrowserApp> {
   void _closeServer(LocalServer s) {
     unawaited(
       s.close().catchError((Object e) {
-        debugPrint('Print Browser: could not close local server: $e');
+        debugPrint('Print Manager: could not close local server: $e');
       }),
     );
   }
@@ -132,7 +132,7 @@ class _PrintBrowserAppState extends State<PrintBrowserApp> {
         })
         .catchError((Object e) {
           if (_disposed || gen != _generation) return;
-          debugPrint('Print Browser: could not start local server: $e');
+          debugPrint('Print Manager: could not start local server: $e');
           _server.value = ServerFailed(e);
           widget.state.reportError('Could not start the preview server: $e');
         });
@@ -154,7 +154,7 @@ class _PrintBrowserAppState extends State<PrintBrowserApp> {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Print Browser',
+      title: 'Print Manager',
       theme: ThemeData(
         colorScheme: ColorScheme.fromSeed(seedColor: Colors.indigo),
         extensions: const [CardColors.light],

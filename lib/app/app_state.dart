@@ -154,7 +154,7 @@ class AppState extends ChangeNotifier {
 
   void _fail(Object e) {
     lastError = e;
-    debugPrint('Print Browser error: $e');
+    debugPrint('Print Manager error: $e');
     if (!_disposed) notifyListeners();
   }
 
@@ -258,7 +258,7 @@ class AppState extends ChangeNotifier {
       await job;
     } catch (e) {
       lastError = e;
-      debugPrint('Print Browser error: $e');
+      debugPrint('Print Manager error: $e');
     } finally {
       _running--;
       if (!_disposed) _invalidate();
