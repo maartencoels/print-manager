@@ -366,6 +366,55 @@ void main() {
     expect((await indexer.scan()).changedAnything, isFalse);
   });
 
+  group('folder info', () {
+    Map<String, Object> catTree() => {
+      'C/P1/a.stl': binaryStl(unitTetra),
+      'C/P2/b.stl': binaryStl(unitTetra),
+    };
+
+    test('scan fills folder info', () async {
+      await setUpTree(catTree());
+      await indexer.scan();
+      final info = db.folderInfo('$root/C')!;
+      expect(info.projectCount, 2);
+      expect(info.mosaic.length, 2);
+      expect(db.folderInfo(root), isNull);
+    });
+
+    test('moving a project updates the category info', () async {
+      await setUpTree(catTree());
+      await indexer.scan();
+      Directory('$root/D').createSync();
+      Directory('$root/C/P2').renameSync('$root/D/P2');
+      await indexer.refreshFolder('$root/C');
+      await indexer.refreshFolder('$root/D');
+      final c = db.folderInfo('$root/C')!;
+      expect(c.projectCount, 1);
+      expect(c.mosaic.length, 1);
+      expect(db.folderInfo('$root/D')!.projectCount, 1);
+    });
+
+    test('existing index without folder info gets filled', () async {
+      await setUpTree(catTree());
+      await indexer.scan();
+      db.putFolderInfos({}, db.folderInfos().keys.toList());
+      expect(db.folderInfo('$root/C'), isNull);
+      indexer.dispose();
+      indexer = Indexer(
+        root: root,
+        db: db,
+        thumbsDir: '${thumbs.path}/thumbs',
+        pdfText: (_) async => '',
+      );
+      var fired = 0;
+      indexer.changes.listen((_) => fired++);
+      await indexer.scan();
+      await Future<void>.delayed(Duration.zero);
+      expect(db.folderInfo('$root/C'), isNotNull);
+      expect(fired, greaterThan(0));
+    });
+  });
+
   test('dispose mid-scan stops quietly without touching the db', () async {
     await setUpTree({
       for (var i = 0; i < 90; i++) 'p/m$i.stl': binaryStl(unitTetra),
