@@ -163,4 +163,14 @@ void main() {
     await s.refreshAll();
     expect(names(s), ['b.stl', 'a.stl']);
   });
+
+  test('tree children stay A→Z whatever the grid sort', () async {
+    final s = await open(mixed(), sort: GridSort.modifiedNewest);
+    expect(s.treeChildren('/r').map((e) => e.name).toList(), [
+      'F1',
+      'F2',
+      'P1',
+      'P2',
+    ]);
+  });
 }

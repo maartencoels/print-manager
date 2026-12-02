@@ -197,6 +197,35 @@ void main() {
     expect(x('/r/pic.png') < x('/r/loose.stl'), isTrue);
   });
 
+  testWidgets('re-sorting scrolls to the selected card', (t) async {
+    for (var i = 0; i < 60; i++) {
+      db.upsert(rec('/r/f${i.toString().padLeft(2, '0')}.stl', FileKind.stl));
+    }
+    await state.refreshAll();
+    await pumpScreen(t);
+    const target = '/r/f59.stl';
+    state.select(target);
+    await t.pumpAndSettle();
+    final scroll = t.state<ScrollableState>(
+      find.descendant(
+        of: find.byType(GridView),
+        matching: find.byType(Scrollable),
+      ),
+    );
+    scroll.position.jumpTo(scroll.position.maxScrollExtent);
+    await t.pumpAndSettle();
+    expect(find.byKey(const ValueKey('card:$target')), findsOneWidget);
+    await t.tap(find.byKey(const ValueKey('grid-sort')));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Name Z→A'));
+    await t.pumpAndSettle();
+    expect(state.isSelected(target), isTrue);
+    final finder = find.byKey(const ValueKey('card:$target'));
+    expect(finder, findsOneWidget);
+    final r = t.getRect(finder);
+    expect(r.top >= 0 && r.bottom <= 1000, isTrue);
+  });
+
   testWidgets('include subfolders uses Models filter until All', (t) async {
     await pumpScreen(t);
     await t.tap(find.byType(Checkbox));

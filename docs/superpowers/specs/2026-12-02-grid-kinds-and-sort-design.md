@@ -31,7 +31,7 @@ last modified, ascending or descending.
    section headings — the card shapes carry the distinction.
 3. A sort control in the grid toolbar with four choices:
    Name A→Z (default), Name Z→A, Modified newest first, Modified oldest first.
-   Sorting applies within each of the three groups.
+   Sorting applies within each of the two groups (folders incl. projects, then files).
 
 ## Non-goals
 

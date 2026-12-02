@@ -70,6 +70,18 @@ class _EntryGridState extends State<EntryGrid> {
     }
   }
 
+  /// Re-sorts, then brings the selected card back into view.
+  void _onSort(GridSort s) {
+    // The order changes synchronously; only the settings save is async.
+    state.setGridSort(s);
+    final path = state.selectedPath;
+    if (path != null) {
+      WidgetsBinding.instance
+        ..addPostFrameCallback((_) => _reveal(path))
+        ..ensureVisualUpdate();
+    }
+  }
+
   @override
   void dispose() {
     _scroll.dispose();
@@ -132,7 +144,7 @@ class _EntryGridState extends State<EntryGrid> {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            _Toolbar(state: state),
+            _Toolbar(state: state, onSort: _onSort),
             Expanded(
               child: entries.isEmpty
                   ? GestureDetector(
@@ -171,8 +183,9 @@ class _EntryGridState extends State<EntryGrid> {
 }
 
 class _Toolbar extends StatelessWidget {
-  const _Toolbar({required this.state});
+  const _Toolbar({required this.state, required this.onSort});
   final AppState state;
+  final ValueChanged<GridSort> onSort;
 
   static const _labels = {
     GridFilter.models: 'Models',
@@ -213,7 +226,7 @@ class _Toolbar extends StatelessWidget {
             key: const ValueKey('grid-sort'),
             tooltip: 'Sort',
             initialValue: state.gridSort,
-            onSelected: state.setGridSort,
+            onSelected: onSort,
             itemBuilder: (_) => [
               for (final s in GridSort.values)
                 CheckedPopupMenuItem(
