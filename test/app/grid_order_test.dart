@@ -15,7 +15,7 @@ void main() {
   setUp(() => tmp = Directory.systemTemp.createTempSync('grid_order'));
   tearDown(() => tmp.deleteSync(recursive: true));
 
-  test('grid lists folders, then projects, then files', () async {
+  test('grid lists folders and projects together, then files', () async {
     final db = IndexDb.memory(root: '/r');
     for (final r in [
       rec('/r/b.stl', FileKind.stl),
@@ -40,10 +40,10 @@ void main() {
     );
     await state.chooseRoot('/r');
     expect(state.gridEntries.map((e) => e.name), [
-      'Mid',
-      'Zed',
       'Alpha',
       'Beta',
+      'Mid',
+      'Zed',
       'a.png',
       'b.stl',
     ]);
