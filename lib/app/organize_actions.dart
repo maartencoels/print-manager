@@ -144,7 +144,14 @@ extension OrganizeActions on AppState {
   Future<void> newFolderAndRename({String? inFolder}) async {
     final path = await newFolder(inFolder: inFolder);
     if (path == null) return;
-    if (gridEntries.any((e) => p.equals(e.path, path))) startRename(path);
+    if (!gridEntries.any((e) => p.equals(e.path, path))) return;
+    // The card is hidden behind the viewer: close it first so the rename
+    // field is visible, and select the new folder as it is without a viewer.
+    if (viewerOpen) {
+      closeViewer();
+      select(path);
+    }
+    startRename(path);
   }
 
   Future<({ClashAction action, bool applyToAll})> _resolveClash(
@@ -275,6 +282,7 @@ extension OrganizeActions on AppState {
         }
       }
     }
+    _keepViewerSelected();
     _changed();
   }
 

@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/rendering.dart' show ScrollDirection, SliverConstraints;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -8,6 +9,7 @@ import '../core/file_kind.dart';
 import '../index/records.dart';
 import '../library/project_detection.dart';
 import '../platform/file_actions.dart';
+import 'double_click.dart';
 import 'organize/context_menu.dart';
 import 'organize/drag_payload.dart';
 import 'organize/rename_field.dart';
@@ -38,10 +40,85 @@ String fileCountLabel(int n) => n == 1 ? '1 file' : '$n files';
 
 /// Toolbar (include-subfolders checkbox, filter chips) and the lazily built
 /// grid of cards for [AppState.gridEntries].
-class EntryGrid extends StatelessWidget {
+///
+/// When the grid appears (e.g. on closing the large viewer) it scrolls the
+/// selected entry into view.
+class EntryGrid extends StatefulWidget {
   const EntryGrid({super.key, required this.state, this.actions});
   final AppState state;
   final FileActions? actions;
+
+  @override
+  State<EntryGrid> createState() => _EntryGridState();
+}
+
+class _EntryGridState extends State<EntryGrid> {
+  static const _padding = 12.0;
+  static const _layout = SliverGridDelegateWithMaxCrossAxisExtent(
+    maxCrossAxisExtent: 180,
+    mainAxisExtent: 200,
+    crossAxisSpacing: 12,
+    mainAxisSpacing: 12,
+  );
+
+  final _scroll = ScrollController();
+
+  /// The grid's width, from its last layout.
+  double _width = 0;
+
+  AppState get state => widget.state;
+  FileActions? get actions => widget.actions;
+
+  @override
+  void initState() {
+    super.initState();
+    final path = state.selectedPath;
+    if (path != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _reveal(path));
+    }
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  /// Scrolls the card for [path] to the top unless it is already fully
+  /// visible. Cards are built lazily, so its offset comes from [_layout]
+  /// rather than from the card's own element.
+  void _reveal(String path) {
+    if (!mounted || !_scroll.hasClients) return;
+    final i = state.gridEntries.indexWhere((e) => e.path == path);
+    if (i < 0) return;
+    final pos = _scroll.position;
+    final card = _layout
+        .getLayout(
+          SliverConstraints(
+            axisDirection: AxisDirection.down,
+            growthDirection: GrowthDirection.forward,
+            userScrollDirection: ScrollDirection.idle,
+            scrollOffset: 0,
+            precedingScrollExtent: 0,
+            overlap: 0,
+            remainingPaintExtent: pos.viewportDimension,
+            crossAxisExtent: _width - 2 * _padding,
+            crossAxisDirection: AxisDirection.right,
+            viewportMainAxisExtent: pos.viewportDimension,
+            remainingCacheExtent: 0,
+            cacheOrigin: 0,
+          ),
+        )
+        .getGeometryForChildIndex(i);
+    final top = _padding + card.scrollOffset;
+    final bottom = top + card.mainAxisExtent;
+    if (top >= pos.pixels && bottom <= pos.pixels + pos.viewportDimension) {
+      return;
+    }
+    _scroll.jumpTo(
+      (top - _padding).clamp(pos.minScrollExtent, pos.maxScrollExtent),
+    );
+  }
 
   GestureTapUpCallback _emptyMenu(BuildContext context) =>
       (d) => showEntryMenu(
@@ -76,21 +153,21 @@ class EntryGrid extends StatelessWidget {
                       behavior: HitTestBehavior.opaque,
                       onTap: state.clearSelection,
                       onSecondaryTapUp: _emptyMenu(context),
-                      child: GridView.builder(
-                        padding: const EdgeInsets.all(12),
-                        gridDelegate:
-                            const SliverGridDelegateWithMaxCrossAxisExtent(
-                              maxCrossAxisExtent: 180,
-                              mainAxisExtent: 200,
-                              crossAxisSpacing: 12,
-                              mainAxisSpacing: 12,
+                      child: LayoutBuilder(
+                        builder: (context, box) {
+                          _width = box.maxWidth;
+                          return GridView.builder(
+                            controller: _scroll,
+                            padding: const EdgeInsets.all(_padding),
+                            gridDelegate: _layout,
+                            itemCount: entries.length,
+                            itemBuilder: (context, i) => _Card(
+                              state: state,
+                              entry: entries[i],
+                              actions: actions,
                             ),
-                        itemCount: entries.length,
-                        itemBuilder: (context, i) => _Card(
-                          state: state,
-                          entry: entries[i],
-                          actions: actions,
-                        ),
+                          );
+                        },
                       ),
                     ),
             ),
@@ -198,12 +275,15 @@ class _Card extends StatelessWidget {
     final selected = state.isSelected(entry.path);
     final role = isFolder ? state.roleOf(entry.path) : FolderRole.plain;
     final dropTarget = isFolder && !state.includeSubfolders;
+    List<String> visible() => [for (final e in state.gridEntries) e.path];
     Widget card(bool highlighted) => GestureDetector(
       key: ValueKey('card:${entry.path}'),
-      onTap: () => selectWithModifiers(state, entry.path, [
-        for (final e in state.gridEntries) e.path,
-      ]),
-      onDoubleTap: isFolder ? () => state.openFolder(entry.path) : null,
+      onTapUp: clickHandler(
+        state,
+        entry.path,
+        onClick: () => selectWithModifiers(state, entry.path, visible()),
+        onDoubleClick: doubleClickAction(state, entry, visible),
+      ),
       onSecondaryTapUp: (d) => showEntryMenu(
         context,
         d.globalPosition,

@@ -13,6 +13,7 @@ import 'details_pane.dart';
 import 'entry_grid.dart';
 import 'previews/web_preview.dart';
 import 'folder_tree.dart';
+import 'large_model_viewer.dart';
 import 'organize/clash_dialog.dart';
 import 'organize/operation_bar.dart';
 import 'pane_divider.dart';
@@ -70,6 +71,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
     super.initState();
     state.addListener(_syncField);
     state.addListener(_syncRenaming);
+    state.addListener(_syncViewer);
     state.clashResolver = (name, {required isFolder, required more}) =>
         showClashDialog(context, name, isFolder: isFolder, more: more);
     _focus.addListener(_reclaimFocus);
@@ -79,6 +81,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
   void dispose() {
     state.removeListener(_syncField);
     state.removeListener(_syncRenaming);
+    state.removeListener(_syncViewer);
     state.clashResolver = null;
     _timer?.cancel();
     _controller.dispose();
@@ -108,6 +111,17 @@ class _BrowserScreenState extends State<BrowserScreen> {
       _screenFocus.requestFocus();
     }
     _wasRenaming = now;
+  }
+
+  bool _wasViewing = false;
+
+  /// Hands focus back to the screen when the viewer closes (Back, Esc, or
+  /// Esc forwarded from the WebView, which held the keyboard), so Cmd+F and
+  /// Esc keep working. The search field keeps focus if it has it.
+  void _syncViewer() {
+    final now = state.viewerOpen;
+    if (_wasViewing && !now && !_focus.hasFocus) _screenFocus.requestFocus();
+    _wasViewing = now;
   }
 
   /// True while a text field (search or inline rename) has focus; organizer
@@ -200,8 +214,64 @@ class _BrowserScreenState extends State<BrowserScreen> {
     ),
   ];
 
+  /// Checked before [_bindings] while the viewer is open. Enter (rename),
+  /// Cmd+A, Cmd+V, Opt+Cmd+V and Shift+Cmd+N act on the hidden grid or open
+  /// folder, so they do nothing here; Esc closes the viewer instead of
+  /// clearing the search.
+  late final List<({SingleActivator key, bool whileTyping, VoidCallback run})>
+  _viewerBindings = [
+    (
+      key: const SingleActivator(LogicalKeyboardKey.escape),
+      whileTyping: true,
+      run: state.closeViewer,
+    ),
+    (
+      key: const SingleActivator(LogicalKeyboardKey.arrowLeft),
+      whileTyping: false,
+      run: () => state.viewerStep(-1),
+    ),
+    (
+      key: const SingleActivator(LogicalKeyboardKey.arrowRight),
+      whileTyping: false,
+      run: () => state.viewerStep(1),
+    ),
+    (
+      key: const SingleActivator(LogicalKeyboardKey.enter),
+      whileTyping: false,
+      run: () {},
+    ),
+    (
+      key: const SingleActivator(LogicalKeyboardKey.keyA, meta: true),
+      whileTyping: false,
+      run: () {},
+    ),
+    (
+      key: const SingleActivator(LogicalKeyboardKey.keyV, meta: true),
+      whileTyping: false,
+      run: () {},
+    ),
+    (
+      key: const SingleActivator(
+        LogicalKeyboardKey.keyV,
+        meta: true,
+        alt: true,
+      ),
+      whileTyping: false,
+      run: () {},
+    ),
+    (
+      key: const SingleActivator(
+        LogicalKeyboardKey.keyN,
+        meta: true,
+        shift: true,
+      ),
+      whileTyping: false,
+      run: () {},
+    ),
+  ];
+
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
-    for (final b in _bindings) {
+    for (final b in [if (state.viewerOpen) ..._viewerBindings, ..._bindings]) {
       if (!b.key.accepts(event, HardwareKeyboard.instance)) continue;
       if (!b.whileTyping && _typing) return KeyEventResult.ignored;
       b.run();
@@ -270,6 +340,11 @@ class _BrowserScreenState extends State<BrowserScreen> {
       listenable: state,
       builder: (context, _) {
         if (state.root == null) return _ChooseRoot(state, pickDirectory);
+        final toolbar = ActionToolbar(
+          state: state,
+          actions: fileActions ?? FileActions(),
+          viewer: state.viewerOpen,
+        );
         return Focus(
           focusNode: _screenFocus,
           autofocus: true,
@@ -315,25 +390,30 @@ class _BrowserScreenState extends State<BrowserScreen> {
                             onDragEnd: () => _endDrag(total),
                           ),
                           Expanded(
-                            child: Column(
-                              children: [
-                                ActionToolbar(
-                                  state: state,
-                                  actions: fileActions ?? FileActions(),
-                                ),
-                                Expanded(
-                                  child: state.query.trim().isEmpty
-                                      ? EntryGrid(
-                                          state: state,
-                                          actions: fileActions,
-                                        )
-                                      : SearchResults(
-                                          state: state,
-                                          actions: fileActions,
-                                        ),
-                                ),
-                              ],
-                            ),
+                            child: state.viewerOpen
+                                ? LargeModelViewer(
+                                    state: state,
+                                    server: server ?? _noServer,
+                                    onRetry: onRetryServer,
+                                    webPreview: previewBuilder,
+                                    actions: toolbar,
+                                  )
+                                : Column(
+                                    children: [
+                                      toolbar,
+                                      Expanded(
+                                        child: state.query.trim().isEmpty
+                                            ? EntryGrid(
+                                                state: state,
+                                                actions: fileActions,
+                                              )
+                                            : SearchResults(
+                                                state: state,
+                                                actions: fileActions,
+                                              ),
+                                      ),
+                                    ],
+                                  ),
                           ),
                           PaneDivider(
                             key: const ValueKey('divider-details'),

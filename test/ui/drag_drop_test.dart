@@ -129,11 +129,6 @@ void main() {
     }
   }
 
-  /// A folder card's double-tap recognizer leaves a short timer after a
-  /// pointer down; let it expire before the test ends.
-  Future<void> flushTapTimers(WidgetTester t) =>
-      t.pump(const Duration(milliseconds: 100));
-
   Finder card(String rel) => find.byKey(ValueKey('card:$r/$rel'));
   Finder row(String rel) => find.byKey(ValueKey('tree:$r/$rel'));
 
@@ -244,7 +239,6 @@ void main() {
     await g.up();
     await settle(t);
     expect(Directory('$r/Other/Inner').existsSync(), isTrue);
-    await flushTapTimers(t);
   });
 
   testWidgets('the current parent is not highlighted', (t) async {
@@ -260,7 +254,6 @@ void main() {
     final g2 = await hover(t, card('Other/Inner'), row('Sub'));
     expect(highlights(t), findsOneWidget);
     await g2.cancel();
-    await flushTapTimers(t);
   });
 
   testWidgets('a search result drops onto a tree row', (t) async {
@@ -321,7 +314,6 @@ void main() {
       await t.pump();
       await g.up();
       await t.pump();
-      await flushTapTimers(t);
       expect(state.selection, {'$r/a.stl'});
       expect(File('$r/a.stl').existsSync(), isTrue);
     });

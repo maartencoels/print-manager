@@ -9,21 +9,11 @@ import 'package:print_browser/index/index_db.dart';
 import 'package:print_browser/index/records.dart';
 import 'package:print_browser/library/project_detection.dart';
 import 'package:print_browser/platform/file_actions.dart';
-import 'package:print_browser/server/local_server.dart';
 import 'package:print_browser/server/server_status.dart';
 import 'package:print_browser/ui/details_pane.dart';
 
 import '../fixtures/fakes.dart';
 import '../fixtures/fixtures.dart';
-
-class FakeServer implements LocalServer {
-  @override
-  Uri viewerUri(String f) => Uri.parse('http://x/viewer?f=$f');
-  @override
-  Uri fileUri(String f) => Uri.parse('http://x/file?p=$f');
-  @override
-  dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
-}
 
 void main() {
   late Directory tmp;
@@ -131,7 +121,7 @@ void main() {
             actions: actions,
             server: server,
             onRetryServer: () => retries++,
-            previewBuilder: (uri) =>
+            previewBuilder: (uri, {onKey}) =>
                 Text('WEB $uri', key: const ValueKey('web')),
           ),
         ),
@@ -195,6 +185,17 @@ void main() {
     await t.tap(find.byKey(const ValueKey('toggle-3d')));
     await t.pump();
     expect(find.text('WEB http://x/viewer?f=$root/loose.stl'), findsOneWidget);
+  });
+
+  testWidgets('no 3D toggle while the large viewer shows the model', (t) async {
+    server.value = ServerReady(FakeServer());
+    state.openViewer('$root/loose.stl', ['$root/loose.stl']);
+    await pumpPane(t, null);
+    expect(find.text('loose.stl'), findsOneWidget);
+    expect(find.byKey(const ValueKey('toggle-3d')), findsNothing);
+    expect(find.byKey(const ValueKey('web')), findsNothing);
+    expect(find.byIcon(Icons.view_in_ar), findsOneWidget); // thumbnail slot
+    expect(find.byKey(const ValueKey('details-open')), findsOneWidget);
   });
 
   testWidgets('3MF shows Title and Designer', (t) async {

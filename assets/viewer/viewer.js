@@ -6,6 +6,17 @@ import { STLLoader } from 'three/addons/loaders/STLLoader.js';
 THREE.Object3D.DEFAULT_UP.set(0, 0, 1);
 
 const msg = document.getElementById('msg');
+
+// Key presses inside the WebView never reach the app, so forward the
+// viewer's navigation keys over the PrintBrowserKeys channel (absent when
+// the page is opened in a normal browser).
+const FORWARDED_KEYS = new Set(['Escape', 'ArrowLeft', 'ArrowRight']);
+window.addEventListener('keydown', (e) => {
+  if (!FORWARDED_KEYS.has(e.key) || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (!window.PrintBrowserKeys) return;
+  e.preventDefault();
+  window.PrintBrowserKeys.postMessage(e.key);
+});
 function showError(text) {
   msg.textContent = text;
   msg.className = 'error';

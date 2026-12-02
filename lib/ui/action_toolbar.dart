@@ -25,11 +25,21 @@ Future<void> guardFileAction(
 /// Open / Show in Finder for [AppState.actionTargets]; Copy, Rename and Move
 /// to Trash for the explicit selection; Paste, Move here and New Folder for
 /// the open folder. Acts on the path only; needs no index record.
+///
+/// With [viewer] (the large model viewer's header) only Open, Show in Finder,
+/// Copy and Move to Trash are shown; the folder and rename actions belong to
+/// the grid.
 class ActionToolbar extends StatefulWidget {
-  const ActionToolbar({super.key, required this.state, required this.actions});
+  const ActionToolbar({
+    super.key,
+    required this.state,
+    required this.actions,
+    this.viewer = false,
+  });
 
   final AppState state;
   final FileActions actions;
+  final bool viewer;
 
   @override
   State<ActionToolbar> createState() => _ActionToolbarState();
@@ -73,6 +83,7 @@ class _ActionToolbarState extends State<ActionToolbar>
             targets.isEmpty ? null : () => _guard(context, () => f(targets));
         final searching = state.query.trim().isNotEmpty;
         final sel = state.selection.where((s) => s != state.root).toList();
+        final grid = !widget.viewer;
         return Align(
           alignment: Alignment.centerLeft,
           child: Padding(
@@ -105,36 +116,38 @@ class _ActionToolbarState extends State<ActionToolbar>
                   icon: const Icon(Icons.copy),
                   onPressed: sel.isEmpty ? null : () => state.copyPaths(sel),
                 ),
-                IconButton(
-                  key: const ValueKey('action-paste'),
-                  tooltip: 'Paste',
-                  icon: const Icon(Icons.content_paste),
-                  onPressed: searching || !state.pasteboardHasFiles
-                      ? null
-                      : () => state.paste(),
-                ),
-                IconButton(
-                  key: const ValueKey('action-move-here'),
-                  tooltip: 'Move here',
-                  icon: const Icon(Icons.drive_file_move_outline),
-                  onPressed: searching || !state.pasteboardHasFiles
-                      ? null
-                      : () => state.paste(move: true),
-                ),
-                IconButton(
-                  key: const ValueKey('action-new-folder'),
-                  tooltip: 'New Folder',
-                  icon: const Icon(Icons.create_new_folder_outlined),
-                  onPressed: searching ? null : state.newFolderAndRename,
-                ),
-                IconButton(
-                  key: const ValueKey('action-rename'),
-                  tooltip: 'Rename',
-                  icon: const Icon(Icons.drive_file_rename_outline),
-                  onPressed: searching || sel.length != 1
-                      ? null
-                      : () => state.startRename(sel.first),
-                ),
+                if (grid) ...[
+                  IconButton(
+                    key: const ValueKey('action-paste'),
+                    tooltip: 'Paste',
+                    icon: const Icon(Icons.content_paste),
+                    onPressed: searching || !state.pasteboardHasFiles
+                        ? null
+                        : () => state.paste(),
+                  ),
+                  IconButton(
+                    key: const ValueKey('action-move-here'),
+                    tooltip: 'Move here',
+                    icon: const Icon(Icons.drive_file_move_outline),
+                    onPressed: searching || !state.pasteboardHasFiles
+                        ? null
+                        : () => state.paste(move: true),
+                  ),
+                  IconButton(
+                    key: const ValueKey('action-new-folder'),
+                    tooltip: 'New Folder',
+                    icon: const Icon(Icons.create_new_folder_outlined),
+                    onPressed: searching ? null : state.newFolderAndRename,
+                  ),
+                  IconButton(
+                    key: const ValueKey('action-rename'),
+                    tooltip: 'Rename',
+                    icon: const Icon(Icons.drive_file_rename_outline),
+                    onPressed: searching || sel.length != 1
+                        ? null
+                        : () => state.startRename(sel.first),
+                  ),
+                ],
                 IconButton(
                   key: const ValueKey('action-trash'),
                   tooltip: 'Move to Trash',
