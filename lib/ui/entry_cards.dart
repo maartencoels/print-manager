@@ -6,6 +6,7 @@ import '../core/file_kind.dart';
 import '../index/folder_info.dart';
 import '../index/records.dart';
 import '../library/project_detection.dart';
+import 'card_colors.dart';
 import 'entry_thumbnail.dart';
 
 /// The three visually distinct kinds of grid card.
@@ -28,15 +29,15 @@ String? typeTag(String name) {
   return name.substring(dot + 1).toUpperCase();
 }
 
+/// Key of the name/count strip, so tests can tell it from a drop highlight.
+const nameStripKey = ValueKey('card:name-strip');
+
 /// The look of one grid card: a folder silhouette with a thumbnail mosaic, a
 /// stacked project card, or a flat file card. Stateless; the caller supplies
 /// [title] (the name or a rename field) and handles all interaction.
 ///
 /// [compact] is the small version used as drag feedback: smaller icons and
 /// no [subtitle].
-/// Key of the name/count strip, so tests can tell it from a drop highlight.
-const nameStripKey = ValueKey('card:name-strip');
-
 class EntryCardFace extends StatelessWidget {
   const EntryCardFace({
     super.key,
@@ -131,9 +132,9 @@ class EntryCardFace extends StatelessWidget {
 
   Widget _folder(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final body = highlighted
-        ? scheme.primaryContainer
-        : scheme.tertiaryContainer;
+    final colors = CardColors.of(context);
+    final body = highlighted ? scheme.primaryContainer : colors.folderBody;
+    final tab = highlighted ? scheme.primaryContainer : colors.folderTab;
     final tabHeight = compact ? 6.0 : 10.0;
     final radius = BorderRadius.only(
       topRight: Radius.circular(compact ? 6 : 10),
@@ -149,7 +150,7 @@ class EntryCardFace extends StatelessWidget {
           child: Container(
             height: tabHeight,
             decoration: BoxDecoration(
-              color: selected ? scheme.primary : body,
+              color: selected ? scheme.primary : tab,
               borderRadius: BorderRadius.vertical(
                 top: Radius.circular(tabHeight / 2 + 2),
               ),
@@ -187,20 +188,13 @@ class EntryCardFace extends StatelessWidget {
   }
 
   Widget _mosaic(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final colors = CardColors.of(context);
     final thumbs = info?.mosaic ?? const <String>[];
     final icon = Center(
-      child: Icon(
-        Icons.folder,
-        size: _iconSize,
-        color: scheme.onTertiaryContainer,
-      ),
+      child: Icon(Icons.folder, size: _iconSize, color: colors.folderIcon),
     );
     if (thumbs.isEmpty) return icon;
-    final empty = Color.alphaBlend(
-      scheme.onTertiaryContainer.withValues(alpha: 0.08),
-      scheme.tertiaryContainer,
-    );
+    final empty = colors.folderSlot;
     final slotRadius = BorderRadius.circular(compact ? 3 : 4);
     Widget slot(int i) {
       if (i >= thumbs.length) {
@@ -249,28 +243,25 @@ class EntryCardFace extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final step = compact ? 3.0 : 5.0;
     final radius = BorderRadius.circular(compact ? 6 : 10);
-    final edge = scheme.primary.withValues(alpha: 0.45);
-    Widget layer(double offset, double alpha) => Positioned(
+    final colors = CardColors.of(context);
+    Widget layer(double offset) => Positioned(
       left: offset,
       top: 2 * step - offset,
       right: 2 * step - offset,
       bottom: offset,
       child: DecoratedBox(
         decoration: BoxDecoration(
-          color: Color.alphaBlend(
-            scheme.primary.withValues(alpha: alpha),
-            scheme.surfaceContainerHigh,
-          ),
+          color: colors.projectLayer,
           borderRadius: radius,
-          border: Border.all(color: edge),
+          border: Border.all(color: colors.projectLayerEdge),
         ),
       ),
     );
     return Stack(
       key: const ValueKey('face:project'),
       children: [
-        layer(2 * step, 0.10),
-        layer(step, 0.06),
+        layer(2 * step),
+        layer(step),
         Positioned(
           left: 0,
           top: 2 * step,
@@ -283,9 +274,9 @@ class EntryCardFace extends StatelessWidget {
               decoration: BoxDecoration(
                 color: highlighted
                     ? scheme.primaryContainer
-                    : scheme.surfaceContainerLow,
+                    : colors.projectBody,
                 borderRadius: radius,
-                border: Border.all(color: edge, width: 1.5),
+                border: Border.all(color: colors.projectEdge, width: 1.5),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -297,10 +288,7 @@ class EntryCardFace extends StatelessWidget {
                       iconSize: _iconSize,
                     ),
                   ),
-                  _nameStrip(
-                    context,
-                    tint: scheme.primary.withValues(alpha: 0.08),
-                  ),
+                  _nameStrip(context, tint: colors.projectStrip),
                 ],
               ),
             ),
@@ -314,6 +302,7 @@ class EntryCardFace extends StatelessWidget {
 
   Widget _file(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final colors = CardColors.of(context);
     final radius = BorderRadius.circular(4);
     final tag = typeTag(entry.name);
     return KeyedSubtree(
@@ -323,11 +312,9 @@ class EntryCardFace extends StatelessWidget {
         radius,
         DecoratedBox(
           decoration: BoxDecoration(
-            color: highlighted
-                ? scheme.primaryContainer
-                : scheme.surfaceContainerLow,
+            color: highlighted ? scheme.primaryContainer : colors.fileBody,
             borderRadius: radius,
-            border: Border.all(color: scheme.outlineVariant),
+            border: Border.all(color: colors.fileEdge),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -347,14 +334,14 @@ class EntryCardFace extends StatelessWidget {
                             vertical: 1,
                           ),
                           decoration: BoxDecoration(
-                            color: scheme.secondaryContainer,
+                            color: colors.tagBackground,
                             borderRadius: BorderRadius.circular(3),
                           ),
                           child: Text(
                             tag,
                             style: Theme.of(context).textTheme.labelSmall
                                 ?.copyWith(
-                                  color: scheme.onSecondaryContainer,
+                                  color: colors.tagForeground,
                                   fontWeight: FontWeight.w600,
                                 ),
                           ),

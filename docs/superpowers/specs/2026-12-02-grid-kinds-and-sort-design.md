@@ -150,6 +150,14 @@ Same grid cell size as today (max 180 wide, 200 tall).
 - Folder/project "modified" = newest file anywhere inside.
 - Work done at index time.
 
+## Card colours (decided by the user, 2026-12-02)
+
+After trying the scheme-derived colours, the user picked option E "sand and
+teal" from a set of mockups: folders in muted sand, projects in teal, files
+white with a slate edge. These are fixed light and dark values in a
+`CardColors` theme extension (`lib/ui/card_colors.dart`); selection and drop
+highlight still use the app's `ColorScheme`.
+
 ## Calls made by Claude (user may correct)
 
 - Sort is one app-wide setting, persisted; default Name A→Z.
