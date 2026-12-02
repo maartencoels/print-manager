@@ -64,7 +64,12 @@ class FakeIndexer implements Indexer {
   dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
 }
 
-EntryRecord rec(String path, FileKind kind, {String? thumb}) {
+EntryRecord rec(
+  String path,
+  FileKind kind, {
+  String? thumb,
+  int mtimeMs = 1,
+}) {
   final i = path.lastIndexOf('/');
   return EntryRecord(
     path: path,
@@ -72,7 +77,7 @@ EntryRecord rec(String path, FileKind kind, {String? thumb}) {
     name: path.substring(i + 1),
     kind: kind,
     size: 1,
-    mtimeMs: 1,
+    mtimeMs: mtimeMs,
     thumbPath: thumb,
   );
 }

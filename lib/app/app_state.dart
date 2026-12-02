@@ -475,6 +475,20 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  GridSort get gridSort => settings.gridSort;
+
+  /// Changes the grid order (saved immediately); the selection is kept.
+  Future<void> setGridSort(GridSort s) async {
+    settings.gridSort = s;
+    _gridCache = null;
+    notifyListeners();
+    try {
+      await settings.save(settingsFile);
+    } catch (e) {
+      _fail(e);
+    }
+  }
+
   Future<void> setProjectOverride(String folder, bool? isProject) async {
     if (isProject == null) {
       settings.projectOverrides.remove(folder);
@@ -497,7 +511,7 @@ class AppState extends ChangeNotifier {
     if (db == null || folder == null) return const [];
     final List<EntryRecord> out;
     if (includeSubfolders) {
-      out = _sorted(
+      out = _gridSorted(
         db
             .descendants(folder, kinds: kindsFor(filter))
             .where((e) => !_hidden(e) && e.kind != FileKind.folder),
@@ -506,8 +520,8 @@ class AppState extends ChangeNotifier {
       final all = db.children(folder).where((e) => !_hidden(e)).toList();
       // Folders and projects together (as in Finder and the tree), then files.
       out = [
-        ..._sorted(all.where((e) => e.kind == FileKind.folder)),
-        ..._sorted(all.where((e) => e.kind != FileKind.folder)),
+        ..._gridSorted(all.where((e) => e.kind == FileKind.folder)),
+        ..._gridSorted(all.where((e) => e.kind != FileKind.folder)),
       ];
     }
     return _gridCache = out;
@@ -517,9 +531,37 @@ class AppState extends ChangeNotifier {
 
   bool _hidden(EntryRecord e) => isHiddenName(e.name);
 
-  List<EntryRecord> _sorted(Iterable<EntryRecord> es) =>
-      es.toList()
-        ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+  /// Name A to Z; the folder tree always uses this, whatever the grid sort.
+  List<EntryRecord> _sortedByName(Iterable<EntryRecord> es) =>
+      es.toList()..sort(_byName);
+
+  static int _byName(EntryRecord a, EntryRecord b) =>
+      a.name.toLowerCase().compareTo(b.name.toLowerCase());
+
+  /// Orders one group of grid entries by [gridSort]; ties fall back to name.
+  List<EntryRecord> _gridSorted(Iterable<EntryRecord> es) {
+    final list = es.toList();
+    switch (settings.gridSort) {
+      case GridSort.nameAsc:
+        return list..sort(_byName);
+      case GridSort.nameDesc:
+        return list..sort((a, b) => _byName(b, a));
+      case GridSort.modifiedNewest:
+      case GridSort.modifiedOldest:
+        // Folder info is a DB lookup: read each key once, not per comparison.
+        final key = {
+          for (final e in list)
+            e.path: e.kind == FileKind.folder
+                ? (folderInfo(e.path)?.newestMs ?? e.mtimeMs)
+                : e.mtimeMs,
+        };
+        final sign = settings.gridSort == GridSort.modifiedNewest ? -1 : 1;
+        return list..sort((a, b) {
+          final c = sign * key[a.path]!.compareTo(key[b.path]!);
+          return c != 0 ? c : _byName(a, b);
+        });
+    }
+  }
 
   /// Hits for [query], computed once per query until the index changes.
   List<SearchHit> get searchResults {
@@ -541,7 +583,7 @@ class AppState extends ChangeNotifier {
     if (db == null) return const [];
     return _treeKids.putIfAbsent(
       folder,
-      () => _sorted(
+      () => _sortedByName(
         db
             .children(folder)
             .where(

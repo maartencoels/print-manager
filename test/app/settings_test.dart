@@ -69,6 +69,23 @@ void main() {
     },
   );
 
+  test('gridSort round-trips', () async {
+    final f = File('${dir.path}/s.json');
+    await Settings(gridSort: GridSort.modifiedNewest).save(f);
+    expect((await Settings.load(f)).gridSort, GridSort.modifiedNewest);
+  });
+
+  test('unknown gridSort falls back', () async {
+    final f = File('${dir.path}/s.json')
+      ..writeAsStringSync('{"gridSort":"bogus"}');
+    expect((await Settings.load(f)).gridSort, GridSort.nameAsc);
+  });
+
+  test('missing gridSort defaults', () async {
+    final f = File('${dir.path}/s.json')..writeAsStringSync('{}');
+    expect((await Settings.load(f)).gridSort, GridSort.nameAsc);
+  });
+
   group('rekeyOverrides', () {
     const o = {'/r/P': true, '/r/P/sub': false, '/r/PX': true, '/r/Q': false};
 

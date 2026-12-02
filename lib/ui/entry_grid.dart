@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../app/app_state.dart';
+import '../app/settings.dart';
 import '../core/file_kind.dart';
 import '../index/records.dart';
 import '../library/project_detection.dart';
@@ -69,6 +70,18 @@ class _EntryGridState extends State<EntryGrid> {
     }
   }
 
+  /// Re-sorts, then brings the selected card back into view.
+  void _onSort(GridSort s) {
+    // The order changes synchronously; only the settings save is async.
+    state.setGridSort(s);
+    final path = state.selectedPath;
+    if (path != null) {
+      WidgetsBinding.instance
+        ..addPostFrameCallback((_) => _reveal(path))
+        ..ensureVisualUpdate();
+    }
+  }
+
   @override
   void dispose() {
     _scroll.dispose();
@@ -131,7 +144,7 @@ class _EntryGridState extends State<EntryGrid> {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            _Toolbar(state: state),
+            _Toolbar(state: state, onSort: _onSort),
             Expanded(
               child: entries.isEmpty
                   ? GestureDetector(
@@ -170,14 +183,22 @@ class _EntryGridState extends State<EntryGrid> {
 }
 
 class _Toolbar extends StatelessWidget {
-  const _Toolbar({required this.state});
+  const _Toolbar({required this.state, required this.onSort});
   final AppState state;
+  final ValueChanged<GridSort> onSort;
 
   static const _labels = {
     GridFilter.models: 'Models',
     GridFilter.images: 'Images',
     GridFilter.documents: 'Documents',
     GridFilter.all: 'All',
+  };
+
+  static const _sortLabels = {
+    GridSort.nameAsc: 'Name A→Z',
+    GridSort.nameDesc: 'Name Z→A',
+    GridSort.modifiedNewest: 'Modified: newest first',
+    GridSort.modifiedOldest: 'Modified: oldest first',
   };
 
   @override
@@ -200,6 +221,31 @@ class _Toolbar extends StatelessWidget {
           Text(
             state.currentFolderName ?? '',
             style: Theme.of(context).textTheme.titleMedium,
+          ),
+          PopupMenuButton<GridSort>(
+            key: const ValueKey('grid-sort'),
+            tooltip: 'Sort',
+            initialValue: state.gridSort,
+            onSelected: onSort,
+            itemBuilder: (_) => [
+              for (final s in GridSort.values)
+                CheckedPopupMenuItem(
+                  value: s,
+                  checked: state.gridSort == s,
+                  child: Text(_sortLabels[s]!),
+                ),
+            ],
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.sort, size: 18),
+                  const SizedBox(width: 4),
+                  Text(_sortLabels[state.gridSort]!),
+                ],
+              ),
+            ),
           ),
           Checkbox(
             value: state.includeSubfolders,
