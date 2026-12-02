@@ -184,6 +184,19 @@ void main() {
     expect(find.text('.DS_Store'), findsNothing);
   });
 
+  testWidgets('sort menu changes the order', (t) async {
+    await pumpScreen(t);
+    double x(String path) =>
+        t.getTopLeft(find.byKey(ValueKey('card:$path'))).dx;
+    expect(x('/r/loose.stl') < x('/r/pic.png'), isTrue);
+    await t.tap(find.byKey(const ValueKey('grid-sort')));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Name Z→A'));
+    await t.pumpAndSettle();
+    expect(state.gridSort, GridSort.nameDesc);
+    expect(x('/r/pic.png') < x('/r/loose.stl'), isTrue);
+  });
+
   testWidgets('include subfolders uses Models filter until All', (t) async {
     await pumpScreen(t);
     await t.tap(find.byType(Checkbox));

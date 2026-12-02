@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../app/app_state.dart';
+import '../app/settings.dart';
 import '../core/file_kind.dart';
 import '../index/records.dart';
 import '../library/project_detection.dart';
@@ -180,6 +181,13 @@ class _Toolbar extends StatelessWidget {
     GridFilter.all: 'All',
   };
 
+  static const _sortLabels = {
+    GridSort.nameAsc: 'Name A→Z',
+    GridSort.nameDesc: 'Name Z→A',
+    GridSort.modifiedNewest: 'Modified: newest first',
+    GridSort.modifiedOldest: 'Modified: oldest first',
+  };
+
   @override
   Widget build(BuildContext context) {
     return Padding(
@@ -200,6 +208,31 @@ class _Toolbar extends StatelessWidget {
           Text(
             state.currentFolderName ?? '',
             style: Theme.of(context).textTheme.titleMedium,
+          ),
+          PopupMenuButton<GridSort>(
+            key: const ValueKey('grid-sort'),
+            tooltip: 'Sort',
+            initialValue: state.gridSort,
+            onSelected: state.setGridSort,
+            itemBuilder: (_) => [
+              for (final s in GridSort.values)
+                CheckedPopupMenuItem(
+                  value: s,
+                  checked: state.gridSort == s,
+                  child: Text(_sortLabels[s]!),
+                ),
+            ],
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.sort, size: 18),
+                  const SizedBox(width: 4),
+                  Text(_sortLabels[state.gridSort]!),
+                ],
+              ),
+            ),
           ),
           Checkbox(
             value: state.includeSubfolders,
