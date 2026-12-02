@@ -13,6 +13,7 @@ import '../formats/stl.dart';
 import '../formats/three_mf.dart';
 import '../library/project_detection.dart';
 import '../thumbnails/renderer.dart';
+import 'folder_info.dart';
 import 'index_db.dart';
 import 'records.dart';
 
@@ -484,13 +485,7 @@ class Indexer {
       if (!e.path.startsWith(prefix)) break;
       final thumb = e.thumbPath;
       if (thumb == null) continue;
-      final rank = switch (e.kind) {
-        FileKind.image =>
-          e.name.toLowerCase().contains('preview_featured') ? 0 : 1,
-        FileKind.threeMf => 2,
-        FileKind.stl => 3,
-        _ => 99,
-      };
+      final rank = thumbRank(e);
       if (rank < bestRank) {
         bestRank = rank;
         best = thumb;
