@@ -383,7 +383,12 @@ void main() {
 
     test('moving a project updates the category info', () async {
       await setUpTree(catTree());
+      final older = DateTime(2020, 1, 1);
+      final newer = DateTime(2021, 1, 1);
+      File('$root/C/P1/a.stl').setLastModifiedSync(older);
+      File('$root/C/P2/b.stl').setLastModifiedSync(newer);
       await indexer.scan();
+      expect(db.folderInfo('$root/C')!.newestMs, newer.millisecondsSinceEpoch);
       Directory('$root/D').createSync();
       Directory('$root/C/P2').renameSync('$root/D/P2');
       await indexer.refreshFolder('$root/C');
@@ -391,7 +396,10 @@ void main() {
       final c = db.folderInfo('$root/C')!;
       expect(c.projectCount, 1);
       expect(c.mosaic.length, 1);
-      expect(db.folderInfo('$root/D')!.projectCount, 1);
+      expect(c.newestMs, older.millisecondsSinceEpoch);
+      final d = db.folderInfo('$root/D')!;
+      expect(d.projectCount, 1);
+      expect(d.newestMs, newer.millisecondsSinceEpoch);
     });
 
     test('existing index without folder info gets filled', () async {

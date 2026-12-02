@@ -82,9 +82,9 @@ Map<String, FolderInfo> computeFolderInfo(
     }
   }
 
-  int depth(String path) => '/'.allMatches(path).length;
+  // Longer paths first: every descendant sorts before its ancestor.
   final order = folders.keys.toList()
-    ..sort((a, b) => depth(b).compareTo(depth(a)));
+    ..sort((a, b) => b.length.compareTo(a.length));
 
   final mosaics = <String, List<String>>{};
   for (final path in order) {
@@ -110,7 +110,9 @@ Map<String, FolderInfo> computeFolderInfo(
               .toList()
             ..sort((a, b) {
               final r = thumbRank(a).compareTo(thumbRank(b));
-              return r != 0 ? r : a.name.compareTo(b.name);
+              return r != 0
+                  ? r
+                  : a.name.toLowerCase().compareTo(b.name.toLowerCase());
             });
       for (final f in files) {
         add(f.thumbPath);

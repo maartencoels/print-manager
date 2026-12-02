@@ -34,6 +34,9 @@ String? typeTag(String name) {
 ///
 /// [compact] is the small version used as drag feedback: smaller icons and
 /// no [subtitle].
+/// Key of the name/count strip, so tests can tell it from a drop highlight.
+const nameStripKey = ValueKey('card:name-strip');
+
 class EntryCardFace extends StatelessWidget {
   const EntryCardFace({
     super.key,
@@ -76,22 +79,27 @@ class EntryCardFace extends StatelessWidget {
   /// Name and count line; `primaryContainer` when selected, else [tint].
   Widget _nameStrip(BuildContext context, {Color? tint}) {
     final scheme = Theme.of(context).colorScheme;
-    return Container(
-      color: selected ? scheme.primaryContainer : tint,
-      padding: EdgeInsets.all(compact ? 4 : 8),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          title,
-          if (!compact && subtitle != null)
-            Text(
-              subtitle!,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
-        ],
+    return ColoredBox(
+      key: nameStripKey,
+      color: selected
+          ? scheme.primaryContainer
+          : (tint ?? const Color(0x00000000)),
+      child: Padding(
+        padding: EdgeInsets.all(compact ? 4 : 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            title,
+            if (!compact && subtitle != null)
+              Text(
+                subtitle!,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+          ],
+        ),
       ),
     );
   }

@@ -122,6 +122,33 @@ void main() {
     expect(info['/r/C']!.mosaic, ['tp', 'tf', 'ti', 'ts']);
   });
 
+  test('own files that never yield a thumbnail stay out of the mosaic', () {
+    final info = computeFolderInfo(
+      [
+        rec('/r/C', FileKind.folder),
+        rec('/r/C/doc.pdf', FileKind.pdf, thumb: 'tpdf'),
+        rec('/r/C/x.stl', FileKind.stl, thumb: 'ts'),
+      ],
+      {'/r/C': FolderRole.category},
+      {},
+    );
+    expect(info['/r/C']!.mosaic, ['ts']);
+  });
+
+  test('a thumb already taken from a child is not repeated', () {
+    final info = computeFolderInfo(
+      [
+        rec('/r/C', FileKind.folder),
+        rec('/r/C/P', FileKind.folder),
+        rec('/r/C/x.stl', FileKind.stl, thumb: 'tp'),
+        rec('/r/C/y.stl', FileKind.stl, thumb: 'ty'),
+      ],
+      {'/r/C': FolderRole.category, '/r/C/P': FolderRole.project},
+      {'/r/C/P': 'tp'},
+    );
+    expect(info['/r/C']!.mosaic, ['tp', 'ty']);
+  });
+
   test('project folders have no mosaic', () {
     final info = computeFolderInfo(
       [

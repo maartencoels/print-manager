@@ -8,8 +8,8 @@ import '../index/records.dart';
 import '../library/project_detection.dart';
 import '../platform/file_actions.dart';
 import 'entry_grid.dart';
-import 'entry_thumbnail.dart';
 import 'double_click.dart';
+import 'entry_thumbnail.dart';
 import 'organize/context_menu.dart';
 import 'organize/drag_payload.dart';
 
