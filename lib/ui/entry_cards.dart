@@ -6,7 +6,7 @@ import '../core/file_kind.dart';
 import '../index/folder_info.dart';
 import '../index/records.dart';
 import '../library/project_detection.dart';
-import 'entry_grid.dart';
+import 'entry_thumbnail.dart';
 
 /// The three visually distinct kinds of grid card.
 enum CardKind { folder, project, file }

@@ -8,7 +8,6 @@ import 'package:print_browser/index/index_db.dart';
 import 'package:print_browser/library/project_detection.dart';
 
 import '../fixtures/fakes.dart';
-import '../fixtures/fixtures.dart';
 
 void main() {
   late Directory tmp;

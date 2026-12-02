@@ -176,8 +176,8 @@ void main() {
     final c = Theme.of(t.element(find.byType(Scaffold).first)).colorScheme;
     return find.byWidgetPredicate(
       (w) =>
-          (w is Container && w.color == c.primaryContainer) ||
-          (w is Card && w.color == c.primaryContainer),
+          // Container(color:) builds a ColoredBox, so this covers tree rows too.
+          (w is ColoredBox && w.color == c.primaryContainer),
     );
   }
 
