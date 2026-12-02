@@ -2,6 +2,9 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+/// Order of folders/projects and files in the grid.
+enum GridSort { nameAsc, nameDesc, modifiedNewest, modifiedOldest }
+
 /// User settings persisted as JSON in the app support directory (not in the
 /// disposable cache).
 class Settings {
@@ -10,6 +13,7 @@ class Settings {
     Map<String, bool>? projectOverrides,
     this.treeWidth = defaultTreeWidth,
     this.detailsWidth = defaultDetailsWidth,
+    this.gridSort = GridSort.nameAsc,
   }) : projectOverrides = projectOverrides ?? {};
 
   static const defaultTreeWidth = 240.0;
@@ -20,6 +24,8 @@ class Settings {
   /// Pane widths in logical pixels (clamped to the window at layout time).
   double treeWidth;
   double detailsWidth;
+
+  GridSort gridSort;
 
   /// Folder path -> forced project (true) or forced not-project (false).
   Map<String, bool> projectOverrides;
@@ -37,6 +43,8 @@ class Settings {
         rootPath: root is String ? root : null,
         treeWidth: width(json['treeWidth'], defaultTreeWidth),
         detailsWidth: width(json['detailsWidth'], defaultDetailsWidth),
+        gridSort:
+            GridSort.values.asNameMap()[json['gridSort']] ?? GridSort.nameAsc,
         projectOverrides: {
           if (raw is Map)
             for (final e in raw.entries)
@@ -63,6 +71,7 @@ class Settings {
           'projectOverrides': projectOverrides,
           'treeWidth': treeWidth,
           'detailsWidth': detailsWidth,
+          'gridSort': gridSort.name,
         }),
         flush: true,
       );
