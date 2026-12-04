@@ -34,6 +34,12 @@ bump_build pubspec.yaml
 flutter build macos --release
 BUILT="build/macos/Build/Products/Release/$APP_NAME.app"
 
+# A stale seal (e.g. after a vendor update) must fail the release, not ship.
+if ! codesign --verify --deep --strict "$BUILT"; then
+  echo "Built app fails codesign verification; try: rm -rf build/macos" >&2
+  exit 1
+fi
+
 # Quit a running copy so it can be replaced.
 if pgrep -xq "$APP_NAME"; then
   echo "Quitting running $APP_NAME..."

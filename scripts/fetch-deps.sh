@@ -19,13 +19,14 @@ fi
 
 TMP=""
 MNT=""
+REASON=""
 cleanup() {
   if [[ -n "$MNT" ]]; then hdiutil detach -quiet -force "$MNT" 2>/dev/null || true; fi
   if [[ -n "$TMP" ]]; then rm -rf "$TMP"; fi
 }
 trap cleanup EXIT
 
-# Prints the latest snapshot version; on failure prints the reason to stderr.
+# Prints the latest snapshot version; on failure sets REASON (runs in the main shell so cleanup sees TMP/MNT).
 latest_version() {
   local listing v
   listing="$(curl -fsL --max-time 30 "$URL" 2>/dev/null)" || { echo "cannot fetch $URL" >&2; return 1; }
@@ -35,33 +36,34 @@ latest_version() {
   echo "$v"
 }
 
-# Download, verify and install version $1; on failure prints the reason to stderr.
+# Download, verify and install version $1; on failure sets REASON (runs in the main shell so cleanup sees TMP/MNT).
 install_snapshot() {
   local v="$1" dmg="OpenSCAD-$1.dmg" expected actual
   TMP="$(mktemp -d)"
-  echo "Downloading $dmg..."
-  curl -fSL --max-time 900 -o "$TMP/$dmg" "$URL$dmg" || { echo "download failed" >&2; return 1; }
-  curl -fsSL --max-time 30 -o "$TMP/$dmg.sha256" "$URL$dmg.sha256" || { echo "checksum download failed" >&2; return 1; }
+  echo "Downloading $dmg..." >&2
+  curl -fL --progress-bar --max-time 900 -o "$TMP/$dmg" "$URL$dmg" || { REASON="download failed"; return 1; }
+  curl -fsSL --max-time 30 -o "$TMP/$dmg.sha256" "$URL$dmg.sha256" || { REASON="checksum download failed"; return 1; }
   expected="$(awk '{print $1}' "$TMP/$dmg.sha256")"
   actual="$(shasum -a 256 "$TMP/$dmg" | awk '{print $1}')"
-  [[ -n "$expected" && "$expected" == "$actual" ]] || { echo "checksum mismatch" >&2; return 1; }
+  [[ -n "$expected" && "$expected" == "$actual" ]] || { REASON="checksum mismatch"; return 1; }
 
   MNT="$TMP/mnt"
   mkdir "$MNT"
   hdiutil attach -nobrowse -readonly -quiet -mountpoint "$MNT" "$TMP/$dmg" \
-    || { MNT=""; echo "cannot mount dmg" >&2; return 1; }
+    || { MNT=""; REASON="cannot mount dmg"; return 1; }
   mkdir -p "$DIR"
   rm -rf "$APP.new"
-  ditto "$MNT/OpenSCAD.app" "$APP.new" || { echo "cannot copy OpenSCAD.app" >&2; return 1; }
-  hdiutil detach -quiet "$MNT" && MNT=""
+  ditto "$MNT/OpenSCAD.app" "$APP.new" || { REASON="cannot copy OpenSCAD.app"; return 1; }
+  hdiutil detach -quiet "$MNT" || { REASON="cannot unmount dmg"; return 1; }
+  MNT=""
   # The snapshot ships no GPL text; the app redistributes it, so add it.
   if [[ -z "$(find "$APP.new" -maxdepth 3 -name 'COPYING' -print -quit)" ]]; then
     curl -fsL --max-time 30 -o "$APP.new/Contents/Resources/COPYING" \
       https://raw.githubusercontent.com/openscad/openscad/master/COPYING \
-      || { echo "cannot download COPYING" >&2; return 1; }
+      || { REASON="cannot download COPYING"; return 1; }
     # Adding a file breaks the bundle's seal; re-sign ad hoc or it is killed.
     codesign --force --deep -s - "$APP.new" 2>/dev/null \
-      || { echo "cannot re-sign OpenSCAD.app" >&2; return 1; }
+      || { REASON="cannot re-sign OpenSCAD.app"; return 1; }
   fi
   rm -rf "$APP"
   mv "$APP.new" "$APP"
@@ -81,9 +83,9 @@ fail() {
 if latest="$(latest_version 2>&1)"; then
   if [[ "$latest" == "$cached" ]]; then
     echo "OpenSCAD $cached (up to date)"
-  elif ! err="$(install_snapshot "$latest" 2>&1)"; then
+  elif ! install_snapshot "$latest"; then
     rm -rf "$APP.new"
-    fail "$(printf '%s' "$err" | tail -n 1)"
+    fail "$REASON"
   else
     cached="$latest"
   fi
