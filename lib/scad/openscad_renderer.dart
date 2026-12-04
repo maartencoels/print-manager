@@ -14,6 +14,7 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 import 'package:print_browser/scad/param_sets.dart';
+import 'package:print_browser/scad/param_sets.dart' as sets show sidecarStamp;
 
 sealed class ScadResult {}
 
@@ -65,7 +66,7 @@ abstract interface class ScadRenderService {
     RenderCancel? cancel,
   });
 
-  /// Cache key part for a scad's sidecar: its mtime in ms, or 0 when missing.
+  /// Cache key part for a scad's sidecar; see [sets.sidecarStamp].
   int sidecarStamp(String scadPath);
 }
 
@@ -132,16 +133,7 @@ class OpenScadRenderer implements ScadRenderService {
   bool get available => _exe != null;
 
   @override
-  int sidecarStamp(String scadPath) {
-    try {
-      final s = File(sidecarPathFor(scadPath)).statSync();
-      return s.type == FileSystemEntityType.file
-          ? s.modified.millisecondsSinceEpoch
-          : 0;
-    } catch (_) {
-      return 0;
-    }
-  }
+  int sidecarStamp(String scadPath) => sets.sidecarStamp(scadPath);
 
   Future<void> _acquire() async {
     if (_activeDefault < _maxDefaultJobs) {

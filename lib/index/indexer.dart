@@ -77,10 +77,15 @@ class _Extracted {
     this.thumbPath,
     this.failed = false,
     this.pendingScad = false,
+    this.retry = false,
   });
   final String text;
   final String? thumbPath;
   final bool failed;
+
+  /// The file could not be handled yet (e.g. OpenSCAD is unavailable); it is
+  /// stored with a placeholder mtime of 0 so the next scan tries it again.
+  final bool retry;
 
   /// The file needs a `.scad` render, which runs on the scad lane after this
   /// batch is committed.
@@ -398,7 +403,13 @@ class Indexer {
           final f = batch[i].$1;
           final r = results[i];
           db.upsert(
-            _record(f, kindForPath(f.path), text: r.text, thumb: r.thumbPath),
+            _record(
+              f,
+              kindForPath(f.path),
+              text: r.text,
+              thumb: r.thumbPath,
+              mtimeMs: r.retry ? 0 : null,
+            ),
           );
         }
         _finish(false);
@@ -572,11 +583,14 @@ class Indexer {
   // ------------------------------------------------------------- extraction
 
   String _thumbFile(_Found f) {
-    final stamp = kindForPath(f.path) == FileKind.scad && scad != null
-        ? '|${scad!.sidecarStamp(f.path)}'
-        : '';
+    // A scad's render depends on its folder (includes, sidecar), so its key
+    // uses the full path; other kinds use the name so a moved file is not
+    // rendered again.
+    final isScad = kindForPath(f.path) == FileKind.scad && scad != null;
+    final id = isScad ? f.path : f.name;
+    final stamp = isScad ? '|${scad!.sidecarStamp(f.path)}' : '';
     final key = sha1
-        .convert(utf8.encode('${f.name}|${f.size}|${f.mtimeMs}$stamp'))
+        .convert(utf8.encode('$id|${f.size}|${f.mtimeMs}$stamp'))
         .toString();
     return '$thumbsDir/$key.png';
   }
@@ -633,7 +647,9 @@ class Indexer {
           return _Extracted(text: _cap(await pdfText(f.path)));
         case FileKind.scad:
           final renderer = scad;
-          if (renderer == null || !renderer.available) return _Extracted();
+          if (renderer == null) return _Extracted();
+          // OpenSCAD may work on a later run (e.g. after an app update).
+          if (!renderer.available) return _Extracted(retry: true);
           final thumb = _thumbFile(f);
           if (File(thumb).existsSync()) {
             onExtract?.call(f.path, ExtractEvent.thumbnailCacheHit);
@@ -668,6 +684,16 @@ class Indexer {
   }
 
   bool get _scadIdleNow => _scadQueue.isEmpty && _scadActive == 0;
+
+  /// Queues [path]'s default render on the scad lane again (e.g. after an
+  /// earlier render timed out). The result is committed under the same rules
+  /// as a scan's: only while the record still matches. Does nothing for a
+  /// path that is not an indexed `.scad`.
+  void requeueScad(String path) {
+    final rec = db.get(path);
+    if (rec == null || rec.kind != FileKind.scad) return;
+    _queueScad(_Found(rec.path, rec.parent, false, rec.size, rec.mtimeMs));
+  }
 
   void _queueScad(_Found f) {
     final renderer = scad;

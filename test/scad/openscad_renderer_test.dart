@@ -142,9 +142,10 @@ $body
     ParamSets()
       ..put('Other', {'w': '1'})
       ..write(sidecarPathFor(scad));
+    // Without a Default set the render is the same as without a sidecar, so
+    // the cached one is reused.
     await r.renderDefault(scad);
-    expect(File(log).readAsStringSync(), isNot(contains('-P')));
-    File(log).deleteSync();
+    expect(File(log).existsSync(), isFalse);
     ParamSets()
       ..put(defaultSetName, {'w': '1'})
       ..write(sidecarPathFor(scad));
@@ -213,5 +214,21 @@ $body
 
   test('sidecarStamp is 0 when missing', () {
     expect(fake(ok).sidecarStamp(scad), 0);
+  });
+
+  test('writing Last used still hits the default render cache', () async {
+    final r = fake(ok);
+    ParamSets()
+      ..put(defaultSetName, {'w': '1'})
+      ..write(sidecarPathFor(scad));
+    final a = await r.renderDefault(scad);
+    ParamSets.read(sidecarPathFor(scad))!
+      ..put(lastUsedSetName, {'w': '5'})
+      ..write(sidecarPathFor(scad));
+    File(sidecarPathFor(scad))
+        .setLastModifiedSync(DateTime.now().add(const Duration(minutes: 1)));
+    final b = await r.renderDefault(scad);
+    expect((b as ScadOk).stlPath, (a as ScadOk).stlPath);
+    expect(File(log).readAsLinesSync(), hasLength(1));
   });
 }

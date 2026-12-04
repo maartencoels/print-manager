@@ -125,4 +125,70 @@ void main() {
       'c': 3,
     });
   });
+
+  group('sidecarStamp', () {
+    late String scad, sidecar;
+    setUp(() {
+      scad = '${dir.path}/m.scad';
+      sidecar = '${dir.path}/m.json';
+    });
+
+    void writeDoc(Map<String, Object> sets, {Map<String, Object>? extra}) =>
+        File(sidecar).writeAsStringSync(
+          jsonEncode({
+            'fileFormatVersion': '1',
+            ...?extra,
+            'parameterSets': sets,
+          }),
+        );
+
+    test('is 0 when missing or without a Default set', () {
+      expect(sidecarStamp(scad), 0);
+      writeDoc({
+        lastUsedSetName: {'a': '1'},
+      });
+      expect(sidecarStamp(scad), 0);
+    });
+
+    test('writing Last used leaves it unchanged', () {
+      writeDoc({
+        defaultSetName: {'a': '1', 'b': 'x'},
+      });
+      final before = sidecarStamp(scad);
+      expect(before, isNot(0));
+      ParamSets.read(sidecar)!
+        ..put(lastUsedSetName, {'a': '7'})
+        ..write(sidecar);
+      File(sidecar)
+          .setLastModifiedSync(DateTime.now().add(const Duration(minutes: 1)));
+      expect(sidecarStamp(scad), before);
+      // Key order, other keys and formatting do not matter either.
+      writeDoc(
+        {
+          lastUsedSetName: {'a': '8'},
+          defaultSetName: {'b': 'x', 'a': '1'},
+        },
+        extra: {'other': true},
+      );
+      expect(sidecarStamp(scad), before);
+    });
+
+    test('changing Default changes it', () {
+      writeDoc({
+        defaultSetName: {'a': '1'},
+      });
+      final before = sidecarStamp(scad);
+      writeDoc({
+        defaultSetName: {'a': '2'},
+      });
+      expect(sidecarStamp(scad), isNot(before));
+    });
+
+    test('is the mtime when unparsable', () {
+      File(sidecar).writeAsStringSync('{not json');
+      final t = DateTime.fromMillisecondsSinceEpoch(1700000000000);
+      File(sidecar).setLastModifiedSync(t);
+      expect(sidecarStamp(scad), t.millisecondsSinceEpoch);
+    });
+  });
 }

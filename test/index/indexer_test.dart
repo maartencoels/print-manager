@@ -162,7 +162,7 @@ void main() {
       // The thumbnail must be the key of the new fingerprint, not the stale one.
       final rec = db.get(path)!;
       final key = sha1
-          .convert(utf8.encode('x.scad|${rec.size}|${rec.mtimeMs}|0'))
+          .convert(utf8.encode('$path|${rec.size}|${rec.mtimeMs}|0'))
           .toString();
       expect(thumbOf(path), endsWith('/$key.png'));
       expect(File(thumbOf(path)).existsSync(), isTrue);
@@ -212,8 +212,16 @@ void main() {
       bareDb.close();
     });
 
+    String sidecar(Map<String, Map<String, String>> sets) =>
+        jsonEncode({'fileFormatVersion': '1', 'parameterSets': sets});
+
     test('sidecar change re-renders sibling scad', () async {
-      await setUpTree({'f/x.scad': 'cube(1);', 'f/x.json': '{}'});
+      await setUpTree({
+        'f/x.scad': 'cube(1);',
+        'f/x.json': sidecar({
+          'Default': {'w': '1'},
+        }),
+      });
       final path = '$root/f/x.scad';
       scad.results[path] = ScadOk(stl.path);
       await indexer.scan();
@@ -222,7 +230,11 @@ void main() {
       expect(scad.calls, [path]);
 
       File('$root/f/x.json')
-        ..writeAsStringSync('{"a":1}')
+        ..writeAsStringSync(
+          sidecar({
+            'Default': {'w': '2'},
+          }),
+        )
         ..setLastModifiedSync(DateTime.now().add(const Duration(minutes: 1)));
       await indexer.scan();
       await indexer.scadIdle();
@@ -230,8 +242,91 @@ void main() {
       expect(thumbOf(path), isNot(first));
     });
 
+    test('a Last used change does not render again', () async {
+      final defaults = {
+        'Default': {'w': '1'},
+      };
+      await setUpTree({'f/x.scad': 'cube(1);', 'f/x.json': sidecar(defaults)});
+      final path = '$root/f/x.scad';
+      scad.results[path] = ScadOk(stl.path);
+      await indexer.scan();
+      await indexer.scadIdle();
+      final first = thumbOf(path);
+
+      File('$root/f/x.json')
+        ..writeAsStringSync(
+          sidecar({
+            ...defaults,
+            'Last used': {'w': '9'},
+          }),
+        )
+        ..setLastModifiedSync(DateTime.now().add(const Duration(minutes: 1)));
+      await indexer.scan();
+      await indexer.scadIdle();
+      expect(scad.calls, [path]);
+      expect(thumbOf(path), first);
+    });
+
+    test(
+      'scads with the same name, size and mtime get their own thumbnail',
+      () async {
+        await setUpTree({'a/x.scad': 'cube(1);', 'b/x.scad': 'cube(1);'});
+        final t = DateTime.fromMillisecondsSinceEpoch(1700000000000);
+        File('$root/a/x.scad').setLastModifiedSync(t);
+        File('$root/b/x.scad').setLastModifiedSync(t);
+        scad.results['$root/a/x.scad'] = ScadOk(stl.path);
+        scad.results['$root/b/x.scad'] = ScadOk(stl.path);
+        await indexer.scan();
+        await indexer.scadIdle();
+        expect(scad.calls, hasLength(2));
+        expect(thumbOf('$root/a/x.scad'), isNot(thumbOf('$root/b/x.scad')));
+      },
+    );
+
+    test('an unavailable renderer leaves the scad to be retried', () async {
+      await setUpTree({'f/x.scad': 'cube(1);'});
+      final path = '$root/f/x.scad';
+      scad.results[path] = ScadOk(stl.path);
+      scad.available = false;
+      await indexer.scan();
+      await indexer.scadIdle();
+      expect(db.get(path)!.thumbPath, isNull);
+      expect(db.get(path)!.mtimeMs, 0);
+
+      scad.available = true;
+      await indexer.scan();
+      await indexer.scadIdle();
+      expect(scad.calls, [path]);
+      expect(File(thumbOf(path)).existsSync(), isTrue);
+    });
+
+    test('requeueScad renders a scad that failed before', () async {
+      await setUpTree({'f/x.scad': 'cube(1);'});
+      final path = '$root/f/x.scad';
+      scad.results[path] = ScadError('timed out');
+      await indexer.scan();
+      await indexer.scadIdle();
+      expect(db.get(path)!.thumbPath, isNull);
+
+      scad.results[path] = ScadOk(stl.path);
+      indexer.requeueScad(path);
+      await indexer.scadIdle();
+      expect(scad.calls, [path, path]);
+      expect(File(thumbOf(path)).existsSync(), isTrue);
+      expect(db.roleOf('$root/f'), FolderRole.project);
+
+      indexer.requeueScad('$root/f/missing.scad'); // not indexed: ignored
+      await indexer.scadIdle();
+      expect(scad.calls, hasLength(2));
+    });
+
     test('deleting the sidecar re-renders sibling scad', () async {
-      await setUpTree({'f/x.scad': 'cube(1);', 'f/x.json': '{}'});
+      await setUpTree({
+        'f/x.scad': 'cube(1);',
+        'f/x.json': sidecar({
+          'Default': {'w': '1'},
+        }),
+      });
       final path = '$root/f/x.scad';
       scad.results[path] = ScadOk(stl.path);
       await indexer.scan();

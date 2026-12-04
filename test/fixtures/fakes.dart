@@ -1,11 +1,11 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:print_browser/core/file_kind.dart';
 import 'package:print_browser/index/indexer.dart';
 import 'package:print_browser/index/records.dart';
 import 'package:print_browser/platform/file_actions.dart';
 import 'package:print_browser/scad/openscad_renderer.dart';
+import 'package:print_browser/scad/param_sets.dart' as sets show sidecarStamp;
 import 'package:print_browser/server/local_server.dart';
 
 class FakeServer implements LocalServer {
@@ -132,12 +132,5 @@ class FakeScadRenderer implements ScadRenderService {
   final valueHolds = <Completer<void>>[];
 
   @override
-  int sidecarStamp(String scadPath) {
-    final json = File(
-      '${scadPath.substring(0, scadPath.length - '.scad'.length)}.json',
-    );
-    return json.existsSync()
-        ? json.lastModifiedSync().millisecondsSinceEpoch
-        : 0;
-  }
+  int sidecarStamp(String scadPath) => sets.sidecarStamp(scadPath);
 }

@@ -6,6 +6,7 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:print_browser/scad/scad_params.dart';
 
 const defaultSetName = 'Default', lastUsedSetName = 'Last used';
@@ -16,6 +17,40 @@ String sidecarPathFor(String scadPath) {
   final slash = scadPath.lastIndexOf(Platform.pathSeparator);
   final base = dot > slash ? scadPath.substring(0, dot) : scadPath;
   return '$base.json';
+}
+
+/// Cache key part for what a scad's default render reads from its sidecar:
+/// a stable hash of the "Default" set (so writing "Last used" leaves it
+/// unchanged), the sidecar's mtime in ms when it is unparsable, and 0 when it
+/// is missing or has no "Default" set.
+int sidecarStamp(String scadPath) {
+  final file = File(sidecarPathFor(scadPath));
+  try {
+    if (file.statSync().type != FileSystemEntityType.file) return 0;
+    final ParamSets? sets;
+    try {
+      sets = ParamSets.read(file.path);
+    } on Exception {
+      // FormatException, or a FileSystemException for bytes that are not
+      // UTF-8: unparsable either way.
+      return file.lastModifiedSync().millisecondsSinceEpoch;
+    }
+    final defaults = sets?.set(defaultSetName);
+    if (defaults == null) return 0;
+    final keys = defaults.keys.toList()..sort();
+    final canonical = jsonEncode([
+      for (final k in keys) [k, defaults[k]],
+    ]);
+    final digest = sha1.convert(utf8.encode(canonical)).bytes;
+    // 48 bits: a positive int that is exact on every platform.
+    var stamp = 0;
+    for (var i = 0; i < 6; i++) {
+      stamp = stamp * 256 + digest[i];
+    }
+    return stamp;
+  } on FileSystemException {
+    return 0;
+  }
 }
 
 class ParamSets {
