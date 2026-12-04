@@ -1,0 +1,177 @@
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:print_browser/scad/openscad_renderer.dart';
+import 'package:print_browser/scad/param_sets.dart';
+
+void main() {
+  late Directory tmp;
+  late String log;
+  late String scad;
+
+  setUp(() {
+    tmp = Directory.systemTemp.createTempSync('scad_renderer_test');
+    log = '${tmp.path}/calls.log';
+    scad = '${tmp.path}/m.scad';
+    File(scad).writeAsStringSync('cube(1);');
+  });
+  tearDown(() => tmp.deleteSync(recursive: true));
+
+  /// A fake OpenSCAD: logs its args, finds the `-o` target, then runs [body].
+  OpenScadRenderer fake(String body, {int maxDefaultJobs = 2}) {
+    final exe = File('${tmp.path}/fake.sh')
+      ..writeAsStringSync('''#!/bin/sh
+echo "\$@" >> "$log"
+out=""
+prev=""
+for a in "\$@"; do
+  if [ "\$prev" = "-o" ]; then out="\$a"; fi
+  prev="\$a"
+done
+$body
+''');
+    Process.runSync('chmod', ['+x', exe.path]);
+    return OpenScadRenderer(
+      executable: exe.path,
+      cacheDir: '${tmp.path}/cache',
+      maxDefaultJobs: maxDefaultJobs,
+    );
+  }
+
+  const ok = 'head -c 200 /dev/zero > "\$out"';
+
+  test('exit 0 with output is ScadOk', () async {
+    final r = await fake(ok).renderDefault(scad);
+    expect(r, isA<ScadOk>());
+    expect(File((r as ScadOk).stlPath).lengthSync(), 200);
+  });
+
+  test('empty top level object is ScadEmpty', () async {
+    final r = await fake(
+      'echo "WARNING: Current top level object is empty." >&2; exit 1',
+    ).renderDefault(scad);
+    expect(r, isA<ScadEmpty>());
+  });
+
+  test('parser error is ScadError with the log', () async {
+    final r = await fake(
+      'echo "ERROR: Parser error" >&2; exit 1',
+    ).renderDefault(scad);
+    expect(r, isA<ScadError>());
+    expect((r as ScadError).log, contains('ERROR: Parser error'));
+  });
+
+  test('timeout kills the process and leaves no output', () async {
+    final r = await fake(
+      'echo partial > "\$out"; sleep 5',
+    ).renderDefault(scad, timeout: const Duration(milliseconds: 200));
+    expect(r, isA<ScadError>());
+    expect((r as ScadError).log, contains('Timed out'));
+    final stls = Directory('${tmp.path}/cache')
+        .listSync(recursive: true)
+        .where((e) => e.path.endsWith('.stl'));
+    expect(stls, isEmpty);
+  });
+
+  test('cancel during render is ScadCancelled', () async {
+    final cancel = RenderCancel();
+    final f = fake(
+      'echo partial > "\$out"; sleep 5',
+    ).renderValues(scad, {'w': '1'}, cancel: cancel);
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    cancel.cancel();
+    expect(await f, isA<ScadCancelled>());
+    expect(cancel.isCancelled, isTrue);
+  });
+
+  test('second renderDefault with same inputs is a cache hit', () async {
+    final r = fake(ok);
+    final a = await r.renderDefault(scad);
+    final b = await r.renderDefault(scad);
+    expect((b as ScadOk).stlPath, (a as ScadOk).stlPath);
+    expect(File(log).readAsLinesSync(), hasLength(1));
+  });
+
+  test('changed sidecar misses the cache', () async {
+    final r = fake(ok);
+    await r.renderDefault(scad);
+    ParamSets()
+      ..put(defaultSetName, {'w': '2'})
+      ..write(sidecarPathFor(scad));
+    await r.renderDefault(scad);
+    expect(File(log).readAsLinesSync(), hasLength(2));
+  });
+
+  test('maxDefaultJobs bounds concurrency', () async {
+    final ev = '${tmp.path}/ev';
+    final r = fake(
+      'echo start >> "$ev"; sleep 0.5; echo end >> "$ev"; $ok',
+      maxDefaultJobs: 2,
+    );
+    final files = <String>[];
+    for (var i = 0; i < 3; i++) {
+      final f = '${tmp.path}/m$i.scad';
+      File(f).writeAsStringSync('cube($i);');
+      files.add(f);
+    }
+    var peak = 0;
+    final probe = Stream.periodic(const Duration(milliseconds: 20)).listen((_) {
+      final f = File(ev);
+      if (!f.existsSync()) return;
+      final lines = f.readAsLinesSync();
+      final running =
+          lines.where((l) => l == 'start').length -
+          lines.where((l) => l == 'end').length;
+      if (running > peak) peak = running;
+    });
+    final results = await Future.wait(files.map(r.renderDefault));
+    await probe.cancel();
+    expect(results, everyElement(isA<ScadOk>()));
+    expect(peak, 2);
+  });
+
+  test('null executable is unavailable', () async {
+    final r = OpenScadRenderer(executable: null, cacheDir: '${tmp.path}/c');
+    expect(r.available, isFalse);
+    expect(await r.renderDefault(scad), isA<ScadUnavailable>());
+    expect(await r.renderValues(scad, {}), isA<ScadUnavailable>());
+  });
+
+  test('passes -P Default iff the sidecar has that set', () async {
+    final r = fake(ok);
+    await r.renderDefault(scad);
+    expect(File(log).readAsStringSync(), isNot(contains('-P')));
+    File(log).deleteSync();
+    ParamSets()
+      ..put('Other', {'w': '1'})
+      ..write(sidecarPathFor(scad));
+    await r.renderDefault(scad);
+    expect(File(log).readAsStringSync(), isNot(contains('-P')));
+    File(log).deleteSync();
+    ParamSets()
+      ..put(defaultSetName, {'w': '1'})
+      ..write(sidecarPathFor(scad));
+    await r.renderDefault(scad);
+    final line = File(log).readAsStringSync();
+    expect(line, contains('-P Default'));
+    expect(line, contains('-p ${sidecarPathFor(scad)}'));
+  });
+
+  test('unparsable sidecar renders with file values', () async {
+    File(sidecarPathFor(scad)).writeAsStringSync('{ nope');
+    final r = fake(ok);
+    expect(await r.renderDefault(scad), isA<ScadOk>());
+    expect(File(log).readAsStringSync(), isNot(contains('-P')));
+    expect(r.sidecarStamp(scad), greaterThan(0));
+  });
+
+  test('renderValues passes a PrintManager set', () async {
+    final r = fake(ok);
+    expect(await r.renderValues(scad, {'w': '42'}), isA<ScadOk>());
+    expect(File(log).readAsStringSync(), contains('-P PrintManager'));
+  });
+
+  test('sidecarStamp is 0 when missing', () {
+    expect(fake(ok).sidecarStamp(scad), 0);
+  });
+}

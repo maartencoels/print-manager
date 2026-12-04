@@ -1,0 +1,332 @@
+/// Runs the bundled OpenSCAD binary as a child process.
+///
+/// Verified CLI (Task 2, snapshot 2026.12.04), used exactly:
+///   [exe, '--backend=manifold', '--export-format=binstl',
+///    ('-p', json, '-P', set)?, '-o', out, scadPath]
+/// The render log goes to stderr, stdout is empty, exit 0 on success. An
+/// unknown `-P` set is silently ignored.
+library;
+
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:crypto/crypto.dart';
+import 'package:path/path.dart' as p;
+import 'package:print_browser/scad/param_sets.dart';
+
+sealed class ScadResult {}
+
+class ScadOk extends ScadResult {
+  ScadOk(this.stlPath);
+  final String stlPath;
+}
+
+class ScadEmpty extends ScadResult {
+  ScadEmpty(this.log);
+  final String log;
+}
+
+/// Includes timeouts ("Timed out after Ns").
+class ScadError extends ScadResult {
+  ScadError(this.log);
+  final String log;
+}
+
+class ScadCancelled extends ScadResult {}
+
+class ScadUnavailable extends ScadResult {}
+
+class RenderCancel {
+  final _completer = Completer<void>();
+  void cancel() {
+    if (!_completer.isCompleted) _completer.complete();
+  }
+
+  bool get isCancelled => _completer.isCompleted;
+  Future<void> get whenCancelled => _completer.future;
+}
+
+abstract interface class ScadRenderService {
+  bool get available;
+
+  /// Renders with the sidecar's "Default" set if present, else file values.
+  /// Cached.
+  Future<ScadResult> renderDefault(
+    String scadPath, {
+    Duration timeout = const Duration(seconds: 120),
+  });
+
+  /// Renders [values] (all as encoded strings) to a fresh file under the
+  /// generated dir.
+  Future<ScadResult> renderValues(
+    String scadPath,
+    Map<String, String> values, {
+    RenderCancel? cancel,
+  });
+
+  /// Cache key part for a scad's sidecar: its mtime in ms, or 0 when missing.
+  int sidecarStamp(String scadPath);
+}
+
+/// Env PRINT_MANAGER_OPENSCAD, else the copy bundled in the app's Resources.
+/// Null if that is not a file.
+String? locateBundledOpenScad() {
+  final env = Platform.environment['PRINT_MANAGER_OPENSCAD'];
+  final path = (env != null && env.isNotEmpty)
+      ? env
+      : p.normalize(
+          p.join(
+            p.dirname(Platform.resolvedExecutable),
+            '..',
+            'Resources',
+            'OpenSCAD.app',
+            'Contents',
+            'MacOS',
+            'OpenSCAD',
+          ),
+        );
+  return File(path).existsSync() ? path : null;
+}
+
+// ignore_for_file: prefer_initializing_formals
+
+class OpenScadRenderer implements ScadRenderService {
+  OpenScadRenderer({
+    required String? executable,
+    required String cacheDir,
+    int maxDefaultJobs = 2,
+  }) : _exe = executable,
+       _cacheDir = cacheDir,
+       _maxDefaultJobs = maxDefaultJobs;
+
+  /// Locates the bundled binary and probes `--version` (15 s timeout). An
+  /// unusable binary yields an unavailable renderer; never throws.
+  static Future<OpenScadRenderer> create({required String cacheDir}) async {
+    var exe = locateBundledOpenScad();
+    if (exe != null) {
+      try {
+        final r = await Process.run(
+          exe,
+          ['--version'],
+        ).timeout(const Duration(seconds: 15));
+        if (r.exitCode != 0) exe = null;
+      } catch (_) {
+        exe = null;
+      }
+    }
+    return OpenScadRenderer(executable: exe, cacheDir: cacheDir);
+  }
+
+  final String? _exe;
+  final String _cacheDir;
+  final int _maxDefaultJobs;
+  int _activeDefault = 0;
+  final _waiting = <Completer<void>>[];
+  int _counter = 0;
+
+  @override
+  bool get available => _exe != null;
+
+  @override
+  int sidecarStamp(String scadPath) {
+    try {
+      final s = File(sidecarPathFor(scadPath)).statSync();
+      return s.type == FileSystemEntityType.file
+          ? s.modified.millisecondsSinceEpoch
+          : 0;
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  Future<void> _acquire() async {
+    if (_activeDefault < _maxDefaultJobs) {
+      _activeDefault++;
+      return;
+    }
+    final c = Completer<void>();
+    _waiting.add(c);
+    await c.future; // the slot is handed over without decrementing
+  }
+
+  void _release() {
+    if (_waiting.isNotEmpty) {
+      _waiting.removeAt(0).complete();
+    } else {
+      _activeDefault--;
+    }
+  }
+
+  @override
+  Future<ScadResult> renderDefault(
+    String scadPath, {
+    Duration timeout = const Duration(seconds: 120),
+  }) async {
+    if (_exe == null) return ScadUnavailable();
+    final stat = File(scadPath).statSync();
+    if (stat.type != FileSystemEntityType.file) {
+      return ScadError('File not found: $scadPath');
+    }
+    final key = sha1
+        .convert(
+          utf8.encode(
+            '$scadPath|${stat.size}|${stat.modified.millisecondsSinceEpoch}'
+            '|${sidecarStamp(scadPath)}',
+          ),
+        )
+        .toString();
+    final out = p.join(_cacheDir, 'default', '$key.stl');
+    if (_isValidStl(out)) return ScadOk(out);
+
+    await _acquire();
+    try {
+      if (_isValidStl(out)) return ScadOk(out);
+      final sidecar = sidecarPathFor(scadPath);
+      var useSet = false;
+      try {
+        useSet = ParamSets.read(sidecar)?.set(defaultSetName) != null;
+      } on FormatException {
+        useSet = false; // unparsable sidecar: render with file values
+      } on FileSystemException {
+        useSet = false;
+      }
+      return await _run(
+        scadPath,
+        out,
+        paramFile: useSet ? sidecar : null,
+        setName: defaultSetName,
+        timeout: timeout,
+      );
+    } finally {
+      _release();
+    }
+  }
+
+  @override
+  Future<ScadResult> renderValues(
+    String scadPath,
+    Map<String, String> values, {
+    RenderCancel? cancel,
+  }) async {
+    if (_exe == null) return ScadUnavailable();
+    if (cancel?.isCancelled ?? false) return ScadCancelled();
+    final id = '${DateTime.now().millisecondsSinceEpoch}-${_counter++}';
+    final out = p.join(_cacheDir, 'generated', '$id.stl');
+    final json = p.join(_cacheDir, 'generated', '$id.json');
+    Directory(p.dirname(json)).createSync(recursive: true);
+    try {
+      ParamSets()
+        ..put('PrintManager', values)
+        ..write(json);
+      return await _run(
+        scadPath,
+        out,
+        paramFile: json,
+        setName: 'PrintManager',
+        timeout: const Duration(seconds: 120),
+        cancel: cancel,
+      );
+    } finally {
+      try {
+        File(json).deleteSync();
+      } catch (_) {}
+    }
+  }
+
+  bool _isValidStl(String path) {
+    try {
+      return File(path).lengthSync() > 84;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<ScadResult> _run(
+    String scadPath,
+    String out, {
+    required String? paramFile,
+    required String setName,
+    required Duration timeout,
+    RenderCancel? cancel,
+  }) async {
+    Directory(p.dirname(out)).createSync(recursive: true);
+    final args = [
+      '--backend=manifold',
+      '--export-format=binstl',
+      if (paramFile != null) ...['-p', paramFile, '-P', setName],
+      '-o',
+      out,
+      scadPath,
+    ];
+    final Process proc;
+    try {
+      proc = await Process.start(
+        _exe!,
+        args,
+        workingDirectory: p.dirname(scadPath),
+      );
+    } on ProcessException catch (e) {
+      return ScadError('Could not start OpenSCAD: ${e.message}');
+    }
+
+    // Drain both pipes so the child never blocks on a full buffer.
+    final logBuf = StringBuffer();
+    Future<void> drain(Stream<List<int>> s) => s
+        .transform(const Utf8Decoder(allowMalformed: true))
+        .forEach(logBuf.write);
+    final drains = [drain(proc.stdout), drain(proc.stderr)];
+
+    var exited = false;
+    final exit = proc.exitCode.whenComplete(() => exited = true);
+    String? killedFor;
+    Future<void> kill(String why) async {
+      if (exited) return;
+      killedFor = why;
+      proc.kill();
+      await exit.timeout(
+        const Duration(seconds: 2),
+        onTimeout: () {
+          proc.kill(ProcessSignal.sigkill);
+          return exit;
+        },
+      );
+    }
+
+    final timer = Timer(timeout, () => unawaited(kill('timeout')));
+    unawaited(cancel?.whenCancelled.then((_) => kill('cancel')));
+    final code = await exit;
+    timer.cancel();
+    await Future.wait(drains).catchError((_) => <void>[]);
+
+    void deleteOut() {
+      try {
+        File(out).deleteSync();
+      } catch (_) {}
+    }
+
+    switch (killedFor) {
+      case 'cancel':
+        deleteOut();
+        return ScadCancelled();
+      case 'timeout':
+        deleteOut();
+        final secs = timeout.inMilliseconds / 1000;
+        return ScadError(
+          'Timed out after ${secs == secs.roundToDouble() ? secs.round() : secs}s',
+        );
+    }
+    final log = logBuf.toString();
+    if (code == 0 && _isValidStl(out)) return ScadOk(out);
+    deleteOut();
+    if (RegExp(
+      r'top.level object is empty|no top.level geometry',
+      caseSensitive: false,
+    ).hasMatch(log)) {
+      return ScadEmpty(log);
+    }
+    return ScadError(
+      log.length > 4000 ? log.substring(log.length - 4000) : log,
+    );
+  }
+}
