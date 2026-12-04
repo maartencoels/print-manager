@@ -7,6 +7,26 @@ DEST="/Applications/$APP_NAME.app"
 
 cd "$(dirname "$0")/.."
 
+# Increment the build number in `version: X.Y.Z+N` of the given pubspec.
+bump_build() {
+  local file="$1" current next
+  current="$(sed -nE 's/^version: [0-9]+\.[0-9]+\.[0-9]+\+([0-9]+)$/\1/p' "$file")"
+  if [[ -z "$current" ]]; then
+    echo "No 'version: X.Y.Z+N' line in $file" >&2
+    return 1
+  fi
+  next=$((current + 1))
+  sed -E -i '' "s/^(version: [0-9]+\.[0-9]+\.[0-9]+\+)[0-9]+$/\1$next/" "$file"
+  echo "Build $next"
+}
+
+if [[ "${1:-}" == "--bump-only" ]]; then
+  bump_build "${2:?usage: release.sh --bump-only <pubspec>}"
+  exit 0
+fi
+
+bump_build pubspec.yaml
+
 flutter build macos --release
 BUILT="build/macos/Build/Products/Release/$APP_NAME.app"
 

@@ -18,6 +18,7 @@ import 'organize/clash_dialog.dart';
 import 'organize/operation_bar.dart';
 import 'pane_divider.dart';
 import 'search_results.dart';
+import 'version_label.dart';
 
 final _noServer = ValueNotifier<ServerStatus>(const ServerStarting());
 
@@ -377,9 +378,16 @@ class _BrowserScreenState extends State<BrowserScreen> {
                           SizedBox(
                             key: const ValueKey('tree-slot'),
                             width: tree,
-                            child: FolderTree(
-                              state: state,
-                              actions: fileActions,
+                            child: Column(
+                              children: [
+                                Expanded(
+                                  child: FolderTree(
+                                    state: state,
+                                    actions: fileActions,
+                                  ),
+                                ),
+                                const VersionLabel(),
+                              ],
                             ),
                           ),
                           PaneDivider(
