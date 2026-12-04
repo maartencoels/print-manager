@@ -36,6 +36,7 @@ class ScadCustomizer extends ChangeNotifier {
   CustomizeStatus _status = CustomizeStatus.idle;
   String? _error;
   String? _generatedStl;
+  Map<String, Object> _generatedValues = const {};
   RenderCancel? _cancel;
   int _generation = 0;
   int _saveCounter = 0;
@@ -118,6 +119,7 @@ class ScadCustomizer extends ChangeNotifier {
     _status = CustomizeStatus.rendering;
     _error = null;
     _notify();
+    final valuesUsed = _values;
     final encoded = _encoded();
     ScadResult result;
     try {
@@ -129,6 +131,7 @@ class ScadCustomizer extends ChangeNotifier {
     switch (result) {
       case ScadOk(:final stlPath):
         _generatedStl = stlPath;
+        _generatedValues = valuesUsed;
         _status = CustomizeStatus.done;
         try {
           _writeSet(lastUsedSetName, encoded);
@@ -174,7 +177,7 @@ class ScadCustomizer extends ChangeNotifier {
     );
     final named = p.join(
       dir,
-      outputFileName(p.basename(scadPath), _params, _values),
+      outputFileName(p.basename(scadPath), _params, _generatedValues),
     );
     Directory(dir).createSync(recursive: true);
     File(stl).copySync(named);

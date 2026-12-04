@@ -297,4 +297,58 @@ void main() {
     expect(p.basename(p.dirname(p.dirname(staged!))), 'out');
     expect(copied, [dir.path]);
   });
+
+  test('saveToProject names the file from the rendered values', () async {
+    final stl = File(p.join(dir.path, 'gen', 'x.stl'))
+      ..createSync(recursive: true)
+      ..writeAsStringSync('stl');
+    String? staged;
+    c.dispose();
+    c = ScadCustomizer(
+      scadPath: scad,
+      renderer: fake,
+      copyInto: (f, d) async => staged = f,
+      refreshFolder: refreshed.add,
+    );
+    await c.load();
+    fake.valueResult = ScadOk(stl.path);
+    c.setValue('width', 120);
+    await c.generate();
+    c.setValue('width', 130);
+    await c.saveToProject();
+    expect(p.basename(staged!), 'box (width=120).stl');
+  });
+
+  group('outputFileName byte limits', () {
+    ScadParam t(String n) =>
+        ScadParam(name: n, defaultValue: 'a', widget: ParamWidget.text);
+
+    void check(String name) {
+      expect(utf8.encode(name).length, lessThanOrEqualTo(200));
+      expect(utf8.decode(utf8.encode(name)), name);
+      expect(name, endsWith('.stl'));
+      expect(name.contains('/') || name.contains(':'), isFalse);
+    }
+
+    test('a huge multi-byte stem is trimmed on a character boundary', () {
+      final name = outputFileName('${'é/:' * 200}.scad', [t('a')], {'a': 'b'});
+      check(name);
+      expect(name, contains(' (…).stl'));
+    });
+
+    test('a huge stem with no changes is trimmed', () {
+      check(outputFileName('${'日' * 200}.scad', [t('a')], {'a': 'a'}));
+    });
+
+    test('only the first of several items fits', () {
+      final long = 'é' * 90;
+      final name = outputFileName(
+        'box.scad',
+        [t('a'), t('b'), t('c')],
+        {'a': 'x', 'b': long, 'c': long},
+      );
+      check(name);
+      expect(name, 'box (a=x, …).stl');
+    });
+  });
 }
