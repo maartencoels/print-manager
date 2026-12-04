@@ -231,4 +231,47 @@ $body
     expect((b as ScadOk).stlPath, (a as ScadOk).stlPath);
     expect(File(log).readAsLinesSync(), hasLength(1));
   });
+
+  group('create prunes the cache', () {
+    late String cache;
+    File put(String rel, {int ageDays = 0}) {
+      final f = File('$cache/$rel')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('x');
+      f.setLastModifiedSync(
+        DateTime.now().subtract(Duration(days: ageDays, minutes: 1)),
+      );
+      return f;
+    }
+
+    setUp(() => cache = '${tmp.path}/cache');
+
+    test('drops generated files, temp files and stale renders', () async {
+      final gen = put('generated/1-0.stl');
+      final out = put('generated/out/1-0/box.stl');
+      final tmpStl = put('default/abc.3.tmp.stl');
+      final stale = put('default/old.stl', ageDays: 31);
+      final fresh = put('default/new.stl', ageDays: 29);
+      await OpenScadRenderer.create(cacheDir: cache);
+      expect(gen.existsSync(), isFalse);
+      expect(out.existsSync(), isFalse);
+      expect(Directory('$cache/generated').existsSync(), isFalse);
+      expect(tmpStl.existsSync(), isFalse);
+      expect(stale.existsSync(), isFalse);
+      expect(fresh.existsSync(), isTrue);
+    });
+
+    test('a missing cache dir is fine', () async {
+      final r = await OpenScadRenderer.create(cacheDir: cache);
+      expect(r, isA<OpenScadRenderer>());
+    });
+
+    test('IO errors are ignored', () async {
+      put('default/old.stl', ageDays: 31);
+      Process.runSync('chmod', ['555', '$cache/default']);
+      addTearDown(() => Process.runSync('chmod', ['755', '$cache/default']));
+      final r = await OpenScadRenderer.create(cacheDir: cache);
+      expect(r, isA<OpenScadRenderer>());
+    });
+  });
 }

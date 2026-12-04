@@ -106,6 +106,7 @@ class OpenScadRenderer implements ScadRenderService {
   /// Locates the bundled binary and probes `--version` (15 s timeout). An
   /// unusable binary yields an unavailable renderer; never throws.
   static Future<OpenScadRenderer> create({required String cacheDir}) async {
+    await _pruneCache(cacheDir);
     var exe = locateBundledOpenScad();
     if (exe != null) {
       try {
@@ -118,6 +119,37 @@ class OpenScadRenderer implements ScadRenderService {
       }
     }
     return OpenScadRenderer(executable: exe, cacheDir: cacheDir);
+  }
+
+  /// Run before the renderer is used: removes `generated/` (Generate results
+  /// and their `out/` copies, which only live for one app run), leftover
+  /// `*.tmp.stl` files, and default renders not modified in 30 days. IO
+  /// errors are ignored.
+  static Future<void> _pruneCache(String cacheDir) async {
+    Future<void> quietly(Future<void> Function() f) async {
+      try {
+        await f();
+      } catch (_) {}
+    }
+
+    await quietly(() async {
+      final generated = Directory(p.join(cacheDir, 'generated'));
+      if (await generated.exists()) await generated.delete(recursive: true);
+    });
+    await quietly(() async {
+      final defaults = Directory(p.join(cacheDir, 'default'));
+      if (!await defaults.exists()) return;
+      final cutoff = DateTime.now().subtract(const Duration(days: 30));
+      await for (final e in defaults.list(followLinks: false)) {
+        if (e is! File || !e.path.endsWith('.stl')) continue;
+        await quietly(() async {
+          if (e.path.endsWith('.tmp.stl') ||
+              (await e.lastModified()).isBefore(cutoff)) {
+            await e.delete();
+          }
+        });
+      }
+    });
   }
 
   final Map<String, String>? _environment;
