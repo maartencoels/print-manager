@@ -96,7 +96,9 @@ class OpenScadRenderer implements ScadRenderService {
     required String? executable,
     required String cacheDir,
     int maxDefaultJobs = 2,
-  }) : _exe = executable,
+    Map<String, String>? environment,
+  }) : _environment = environment,
+       _exe = executable,
        _cacheDir = cacheDir,
        _maxDefaultJobs = maxDefaultJobs;
 
@@ -106,10 +108,9 @@ class OpenScadRenderer implements ScadRenderService {
     var exe = locateBundledOpenScad();
     if (exe != null) {
       try {
-        final r = await Process.run(
-          exe,
-          ['--version'],
-        ).timeout(const Duration(seconds: 15));
+        final r = await Process.run(exe, [
+          '--version',
+        ]).timeout(const Duration(seconds: 15));
         if (r.exitCode != 0) exe = null;
       } catch (_) {
         exe = null;
@@ -118,7 +119,9 @@ class OpenScadRenderer implements ScadRenderService {
     return OpenScadRenderer(executable: exe, cacheDir: cacheDir);
   }
 
+  final Map<String, String>? _environment;
   final String? _exe;
+  final _inFlight = <String, Future<ScadResult>>{};
   final String _cacheDir;
   final int _maxDefaultJobs;
   int _activeDefault = 0;
@@ -178,7 +181,22 @@ class OpenScadRenderer implements ScadRenderService {
         .toString();
     final out = p.join(_cacheDir, 'default', '$key.stl');
     if (_isValidStl(out)) return ScadOk(out);
+    // Duplicate requests for the same key share one render.
+    return _inFlight[key] ??= _renderDefaultUncached(
+      scadPath,
+      out,
+      timeout,
+    ).whenComplete(() {
+      // Block body: returning the removed future would make it await itself.
+      _inFlight.remove(key);
+    });
+  }
 
+  Future<ScadResult> _renderDefaultUncached(
+    String scadPath,
+    String out,
+    Duration timeout,
+  ) async {
     await _acquire();
     try {
       if (_isValidStl(out)) return ScadOk(out);
@@ -244,13 +262,17 @@ class OpenScadRenderer implements ScadRenderService {
 
   Future<ScadResult> _run(
     String scadPath,
-    String out, {
+    String finalOut, {
     required String? paramFile,
     required String setName,
     required Duration timeout,
     RenderCancel? cancel,
   }) async {
-    Directory(p.dirname(out)).createSync(recursive: true);
+    Directory(p.dirname(finalOut)).createSync(recursive: true);
+    // Render to a temp name and rename on success, so a partial file is never
+    // mistaken for a finished one.
+    final out =
+        '${finalOut.substring(0, finalOut.length - 4)}.${_counter++}.tmp.stl';
     final args = [
       '--backend=manifold',
       '--export-format=binstl',
@@ -265,6 +287,13 @@ class OpenScadRenderer implements ScadRenderService {
         _exe!,
         args,
         workingDirectory: p.dirname(scadPath),
+        // Never inherit OPENSCADPATH (system library folders are not searched).
+        // OpenSCAD's own ~/Documents/OpenSCAD/libraries cannot be disabled.
+        includeParentEnvironment: false,
+        environment: {
+          for (final e in (_environment ?? Platform.environment).entries)
+            if (e.key != 'OPENSCADPATH') e.key: e.value,
+        },
       );
     } on ProcessException catch (e) {
       return ScadError('Could not start OpenSCAD: ${e.message}');
@@ -317,7 +346,10 @@ class OpenScadRenderer implements ScadRenderService {
         );
     }
     final log = logBuf.toString();
-    if (code == 0 && _isValidStl(out)) return ScadOk(out);
+    if (code == 0 && _isValidStl(out)) {
+      File(out).renameSync(finalOut);
+      return ScadOk(finalOut);
+    }
     deleteOut();
     if (RegExp(
       r'top.level object is empty|no top.level geometry',

@@ -6,7 +6,8 @@ import 'package:print_browser/scad/openscad_renderer.dart';
 import 'package:print_browser/scad/param_sets.dart';
 
 void main() {
-  final exe = '${Directory.current.path}/vendor/openscad/OpenSCAD.app'
+  final exe =
+      '${Directory.current.path}/vendor/openscad/OpenSCAD.app'
       '/Contents/MacOS/OpenSCAD';
   final present = File(exe).existsSync();
 

@@ -54,17 +54,15 @@ $body
   });
 
   test('parser error is ScadError with the log', () async {
-    final r = await fake(
-      'echo "ERROR: Parser error" >&2; exit 1',
-    ).renderDefault(scad);
+    final r = await fake('echo "ERROR: Parser error" >&2; exit 1')
+        .renderDefault(scad);
     expect(r, isA<ScadError>());
     expect((r as ScadError).log, contains('ERROR: Parser error'));
   });
 
   test('timeout kills the process and leaves no output', () async {
-    final r = await fake(
-      'echo partial > "\$out"; sleep 5',
-    ).renderDefault(scad, timeout: const Duration(milliseconds: 200));
+    final r = await fake('echo partial > "\$out"; sleep 5')
+        .renderDefault(scad, timeout: const Duration(milliseconds: 200));
     expect(r, isA<ScadError>());
     expect((r as ScadError).log, contains('Timed out'));
     final stls = Directory('${tmp.path}/cache')
@@ -75,9 +73,8 @@ $body
 
   test('cancel during render is ScadCancelled', () async {
     final cancel = RenderCancel();
-    final f = fake(
-      'echo partial > "\$out"; sleep 5',
-    ).renderValues(scad, {'w': '1'}, cancel: cancel);
+    final f = fake('echo partial > "\$out"; sleep 5')
+        .renderValues(scad, {'w': '1'}, cancel: cancel);
     await Future<void>.delayed(const Duration(milliseconds: 300));
     cancel.cancel();
     expect(await f, isA<ScadCancelled>());
@@ -169,6 +166,49 @@ $body
     final r = fake(ok);
     expect(await r.renderValues(scad, {'w': '42'}), isA<ScadOk>());
     expect(File(log).readAsStringSync(), contains('-P PrintManager'));
+  });
+
+  test('same-key concurrent renderDefault spawns one process', () async {
+    final r = fake('sleep 0.3; $ok');
+    final res = await Future.wait([
+      r.renderDefault(scad),
+      r.renderDefault(scad),
+    ]);
+    expect(res, everyElement(isA<ScadOk>()));
+    expect(File(log).readAsLinesSync(), hasLength(1));
+    final names = Directory('${tmp.path}/cache/default')
+        .listSync()
+        .map((e) => e.path.split('/').last);
+    expect(names.where((n) => n.contains('.tmp.')), isEmpty);
+  });
+
+  test('a truncated temp output is never returned as a hit', () async {
+    final r = fake('head -c 200 /dev/zero > "\$out"; sleep 5');
+    final res = await r.renderDefault(
+      scad,
+      timeout: const Duration(milliseconds: 200),
+    );
+    expect(res, isA<ScadError>());
+    final ok2 = await fake(ok).renderDefault(scad);
+    expect(ok2, isA<ScadOk>());
+  });
+
+  test('OPENSCADPATH is not passed to the child', () async {
+    final exe = File('${tmp.path}/env.sh')
+      ..writeAsStringSync(
+        '#!/bin/sh\necho "OSP=[\$OPENSCADPATH]" >> "$log"\n'
+        'out=""; prev=""\nfor a in "\$@"; do '
+        'if [ "\$prev" = "-o" ]; then out="\$a"; fi; prev="\$a"; done\n'
+        'head -c 200 /dev/zero > "\$out"\n',
+      );
+    Process.runSync('chmod', ['+x', exe.path]);
+    final r = OpenScadRenderer(
+      executable: exe.path,
+      cacheDir: '${tmp.path}/cache',
+      environment: {'OPENSCADPATH': '/somewhere', 'PATH': '/usr/bin:/bin'},
+    );
+    expect(await r.renderDefault(scad), isA<ScadOk>());
+    expect(File(log).readAsStringSync(), contains('OSP=[]'));
   });
 
   test('sidecarStamp is 0 when missing', () {
