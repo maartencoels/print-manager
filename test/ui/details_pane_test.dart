@@ -139,12 +139,14 @@ void main() {
     }
   }
 
+  late FakeIndexer scadIndexer;
   FakeScadRenderer useScad() {
     final r = FakeScadRenderer();
+    scadIndexer = FakeIndexer();
     state = AppState(
       settings: Settings(),
       settingsFile: File('$root/../details_settings2_${tmp.hashCode}.json'),
-      openIndex: (rt, {previousRoot}) => (db: db, indexer: FakeIndexer()),
+      openIndex: (rt, {previousRoot}) => (db: db, indexer: scadIndexer),
       scad: r,
     );
     return r;
@@ -366,7 +368,7 @@ void main() {
     final source = find.byKey(const ValueKey('scad-source'));
     final generate = find.byKey(const ValueKey('customize-generate'));
 
-    testWidgets('without a thumbnail shows the source card and the form', (
+    testWidgets('without a thumbnail shows the source card and no form', (
       t,
     ) async {
       final r = useScad();
@@ -376,17 +378,63 @@ void main() {
       expect(source, findsOneWidget);
       expect(find.text('OpenSCAD source'), findsOneWidget);
       expect(find.byKey(const ValueKey('toggle-3d')), findsNothing);
-      expect(find.byKey(const ValueKey('param-width')), findsOneWidget);
+      expect(find.byKey(const ValueKey('param-width')), findsNothing);
+      expect(generate, findsNothing);
       expect(r.calls, ['$root/p.scad']); // error lookup on selection
+      expect(scadIndexer.calls, isNot(contains('requeue:$root/p.scad')));
     });
 
-    testWidgets('with a thumbnail shows the model preview', (t) async {
+    testWidgets('with a thumbnail shows the model preview and the form', (
+      t,
+    ) async {
       useScad();
       await t.runAsync(() => state.chooseRoot(root));
       await addScad('p.scad', thumb: '$root/none.png');
       await pumpPane(t, 'p.scad');
       expect(source, findsNothing);
       expect(find.byKey(const ValueKey('toggle-3d')), findsOneWidget);
+      expect(find.byKey(const ValueKey('param-width')), findsOneWidget);
+    });
+
+    testWidgets('a render that works now queues a new index render', (t) async {
+      final r = useScad();
+      r.results['$root/p.scad'] = ScadOk('$root/p.stl');
+      await t.runAsync(() => state.chooseRoot(root));
+      await addScad('p.scad');
+      await pumpPane(t, 'p.scad');
+      expect(scadIndexer.calls, contains('requeue:$root/p.scad'));
+    });
+
+    testWidgets('an edited scad shows its new parameters when re-selected', (
+      t,
+    ) async {
+      useScad();
+      await t.runAsync(() => state.chooseRoot(root));
+      await addScad('p.scad', thumb: '$root/none.png');
+      await pumpPane(t, 'p.scad');
+      expect(find.byKey(const ValueKey('param-width')), findsOneWidget);
+      await t.runAsync(() async {
+        File('$root/p.scad')
+          ..writeAsStringSync('depth = 5; // [1:10]\ncube(depth);\n')
+          ..setLastModifiedSync(DateTime.now().add(const Duration(minutes: 1)));
+      });
+      state.select('$root/loose.stl');
+      await t.pump();
+      await pumpPane(t, 'p.scad');
+      expect(find.byKey(const ValueKey('param-width')), findsNothing);
+      expect(find.byKey(const ValueKey('param-depth')), findsOneWidget);
+    });
+
+    testWidgets('a source that cannot be read shows why', (t) async {
+      useScad();
+      await t.runAsync(() => state.chooseRoot(root));
+      await addScad('p.scad', thumb: '$root/none.png');
+      await t.runAsync(() async {
+        Process.runSync('chmod', ['000', '$root/p.scad']);
+      });
+      await pumpPane(t, 'p.scad');
+      expect(find.textContaining('Could not read p.scad'), findsOneWidget);
+      expect(generate, findsNothing);
     });
 
     testWidgets('a failed index render shows its error', (t) async {
@@ -412,7 +460,11 @@ void main() {
     testWidgets('no parameters shows no form', (t) async {
       useScad();
       await t.runAsync(() => state.chooseRoot(root));
-      await addScad('lib.scad', src: 'module m() { cube(1); }\n');
+      await addScad(
+        'lib.scad',
+        thumb: '$root/none.png',
+        src: 'module m() { cube(1); }\n',
+      );
       await pumpPane(t, 'lib.scad');
       expect(generate, findsNothing);
     });
@@ -422,7 +474,7 @@ void main() {
       final hold = Completer<void>();
       r.valueHolds.add(hold);
       await t.runAsync(() => state.chooseRoot(root));
-      await addScad('p.scad');
+      await addScad('p.scad', thumb: '$root/none.png');
       await pumpPane(t, 'p.scad');
       await t.tap(generate);
       await t.pump();
@@ -440,7 +492,7 @@ void main() {
       final r = useScad();
       r.valueHolds.add(Completer<void>());
       await t.runAsync(() => state.chooseRoot(root));
-      await addScad('p.scad');
+      await addScad('p.scad', thumb: '$root/none.png');
       await pumpPane(t, 'p.scad');
       await t.tap(generate);
       await t.pump();

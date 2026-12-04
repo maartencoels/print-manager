@@ -157,8 +157,13 @@ void main() {
       isNotNull,
     );
     await t.tap(key('customize-save'));
-    await t.pump();
-    await t.pump();
+    // The staging copy is real (async) file IO.
+    for (var i = 0; i < 50 && copied.isEmpty; i++) {
+      await t.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+      await t.pump();
+    }
     expect(copied, hasLength(1));
   });
 

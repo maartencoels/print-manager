@@ -100,6 +100,10 @@ class AppState extends ChangeNotifier {
     unawaited(i.refreshFolder(folder).then((_) {}, onError: _fail));
   }
 
+  /// Renders [scadPath]'s thumbnail again in the background (see
+  /// [Indexer.requeueScad]).
+  void requeueScad(String scadPath) => _indexer?.requeueScad(scadPath);
+
   /// Asks the user about name clashes (set by the UI). Without one, clashes
   /// keep both items.
   ClashResolver? clashResolver;

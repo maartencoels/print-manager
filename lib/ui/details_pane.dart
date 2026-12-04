@@ -465,11 +465,9 @@ class _DetailsPaneState extends State<DetailsPane> {
   }
 }
 
-/// `load()` runs once per controller, however often the pane rebuilds.
-final Expando<Future<void>> _loads = Expando('scad customizer load');
-
-/// The Customize form for the selected `.scad`. Stops its render when the
-/// pane stops showing this file.
+/// The Customize form for the selected `.scad` (only when it is a model, i.e.
+/// it rendered to geometry). Stops its render when the pane stops showing
+/// this file.
 class _ScadBody extends StatefulWidget {
   const _ScadBody({super.key, required this.state, required this.entry});
 
@@ -484,15 +482,20 @@ class _ScadBodyState extends State<_ScadBody> {
   late final ScadCustomizer _customizer = widget.state.customizerFor(
     widget.entry.path,
   );
-  late final Future<void> _loaded = _loads[_customizer] ??= _customizer.load();
+  // Reloads if the file or its Default set changed since the last load.
+  late final Future<void> _loaded = _customizer.ensureLoaded();
   String? _indexError;
 
   @override
   void initState() {
     super.initState();
-    // Without a thumbnail the index render failed or was empty; show why.
+    // Without a thumbnail the index render failed or was empty; show why. If
+    // it renders now (an earlier timeout, say), have the index render again.
     if (widget.entry.thumbPath == null) {
-      widget.state.scad!.renderDefault(widget.entry.path).then((r) {
+      final path = widget.entry.path;
+      final state = widget.state;
+      state.scad!.renderDefault(path).then((r) {
+        if (r is ScadOk) state.requeueScad(path);
         if (mounted && r is ScadError) setState(() => _indexError = r.log);
       }, onError: (_) {});
     }
@@ -510,19 +513,7 @@ class _ScadBodyState extends State<_ScadBody> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (_indexError != null)
-          Container(
-            margin: const EdgeInsets.only(bottom: 8),
-            padding: const EdgeInsets.all(8),
-            constraints: const BoxConstraints(maxHeight: 200),
-            color: theme.colorScheme.surfaceContainerHighest,
-            child: SingleChildScrollView(
-              child: SelectableText(
-                _indexError!,
-                style: const TextStyle(fontFamily: 'Menlo', fontSize: 12),
-              ),
-            ),
-          ),
+        if (_indexError != null) _errorBox(theme, _indexError!),
         FutureBuilder<void>(
           future: _loaded,
           builder: (context, snap) {
@@ -531,13 +522,39 @@ class _ScadBodyState extends State<_ScadBody> {
             }
             return ListenableBuilder(
               listenable: _customizer,
-              builder: (context, _) => _customizer.params.isEmpty
-                  ? const SizedBox.shrink()
-                  : ScadCustomizeSection(customizer: _customizer),
+              builder: (context, _) {
+                final c = _customizer;
+                if (c.params.isNotEmpty) {
+                  // A plain "OpenSCAD source" card has no form.
+                  return isModelEntry(widget.entry)
+                      ? ScadCustomizeSection(customizer: c)
+                      : const SizedBox.shrink();
+                }
+                final loadError = c.status == CustomizeStatus.failed
+                    ? c.error
+                    : null;
+                return loadError == null
+                    ? const SizedBox.shrink()
+                    : _errorBox(theme, loadError);
+              },
             );
           },
         ),
       ],
     );
   }
+
+  /// A selectable monospace box for OpenSCAD logs and load errors.
+  static Widget _errorBox(ThemeData theme, String text) => Container(
+    margin: const EdgeInsets.only(bottom: 8),
+    padding: const EdgeInsets.all(8),
+    constraints: const BoxConstraints(maxHeight: 200),
+    color: theme.colorScheme.surfaceContainerHighest,
+    child: SingleChildScrollView(
+      child: SelectableText(
+        text,
+        style: const TextStyle(fontFamily: 'Menlo', fontSize: 12),
+      ),
+    ),
+  );
 }

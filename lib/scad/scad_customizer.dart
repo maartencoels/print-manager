@@ -72,9 +72,9 @@ class ScadCustomizer extends ChangeNotifier {
   String get _unreadable =>
       'Could not read ${p.basename(_sidecar)}; parameter sets are not saved';
 
-  /// Reads the source and the sidecar. Last used wins over Default, which
-  /// wins over the file's own values.
-  Future<void> load() async {
+  Future<void> _read() async {
+    _loadedScad = _scadFingerprint();
+    _loadedSidecar = _renderer.sidecarStamp(scadPath);
     String source;
     try {
       source = await File(scadPath).readAsString();
@@ -89,8 +89,49 @@ class ScadCustomizer extends ChangeNotifier {
     _params = parseScadParams(source);
     final sets = _readSets();
     _values = effectiveValues(_params, sets, preferLastUsed: true);
+    if (_status == CustomizeStatus.failed) {
+      _status = _idleStatus;
+      _error = null;
+    }
     _notify();
   }
+
+  /// The last [load], and the scad fingerprint and sidecar stamp it read.
+  Future<void>? _load;
+  String? _loadedScad;
+  int? _loadedSidecar;
+
+  /// The scad's size and mtime; null if it cannot be stat'ed. A single stat,
+  /// so it is taken synchronously, like [ScadRenderService.sidecarStamp].
+  String? _scadFingerprint() {
+    try {
+      final s = File(scadPath).statSync();
+      if (s.type == FileSystemEntityType.notFound) return null;
+      return '${s.size}|${s.modified.millisecondsSinceEpoch}';
+    } on FileSystemException {
+      return null;
+    }
+  }
+
+  /// Loads on first use, and again when the scad or its sidecar's Default set
+  /// changed since the last load (e.g. edited in desktop OpenSCAD). Never
+  /// reloads while a render is running.
+  Future<void> ensureLoaded() {
+    final last = _load;
+    if (last == null) return load();
+    if (_status == CustomizeStatus.rendering) return last;
+    final scad = _scadFingerprint();
+    if (scad != null &&
+        scad == _loadedScad &&
+        _renderer.sidecarStamp(scadPath) == _loadedSidecar) {
+      return last;
+    }
+    return load();
+  }
+
+  /// Reads the source and the sidecar. Last used wins over Default, which
+  /// wins over the file's own values. See also [ensureLoaded].
+  Future<void> load() => _load = _read();
 
   void setValue(String name, Object value) {
     _values = {..._values, name: value};
@@ -179,8 +220,8 @@ class ScadCustomizer extends ChangeNotifier {
       dir,
       outputFileName(p.basename(scadPath), _params, _generatedValues),
     );
-    Directory(dir).createSync(recursive: true);
-    File(stl).copySync(named);
+    await Directory(dir).create(recursive: true);
+    await File(stl).copy(named);
     await _copyInto(named, p.dirname(scadPath));
   }
 
@@ -189,7 +230,11 @@ class ScadCustomizer extends ChangeNotifier {
   Future<void> saveAsDefault() async {
     _writeSet(defaultSetName, _encoded());
     _notify();
-    if (_sidecarError == null) _refreshFolder(p.dirname(scadPath));
+    if (_sidecarError == null) {
+      // Our own write: the values shown are already what was saved.
+      _loadedSidecar = _renderer.sidecarStamp(scadPath);
+      _refreshFolder(p.dirname(scadPath));
+    }
   }
 
   /// Values := the file's own defaults. Sets are untouched.

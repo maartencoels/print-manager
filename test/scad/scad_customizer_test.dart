@@ -62,6 +62,67 @@ void main() {
     expect(c.sidecarError, isNull);
   });
 
+  group('ensureLoaded', () {
+    void bumpScad(String body) => File(scad)
+      ..writeAsStringSync(body)
+      ..setLastModifiedSync(DateTime.now().add(const Duration(minutes: 1)));
+
+    test('loads once while nothing changed', () async {
+      await c.ensureLoaded();
+      c.setValue('width', 130);
+      await c.ensureLoaded();
+      expect(c.values['width'], 130);
+    });
+
+    test('reloads after the scad changed', () async {
+      await c.ensureLoaded();
+      c.setValue('width', 130);
+      bumpScad('depth = 5; // [1:10]\ncube(depth);\n');
+      await c.ensureLoaded();
+      expect(c.params.map((q) => q.name), ['depth']);
+      expect(c.values, {'depth': 5});
+    });
+
+    test('reloads after the Default set changed elsewhere', () async {
+      await c.ensureLoaded();
+      File(sidecar).writeAsStringSync(
+        jsonEncode({
+          'parameterSets': {
+            'Default': {'width': '42'},
+          },
+        }),
+      );
+      await c.ensureLoaded();
+      expect(c.values['width'], 42);
+    });
+
+    test('its own writes do not reload', () async {
+      await c.ensureLoaded();
+      c.setValue('width', 130);
+      await c.generate(); // writes Last used
+      c.setValue('width', 140);
+      await c.saveAsDefault(); // writes Default
+      c.setValue('width', 150);
+      await c.ensureLoaded();
+      expect(c.values['width'], 150);
+    });
+
+    test('does not reload while rendering', () async {
+      await c.ensureLoaded();
+      final hold = Completer<void>();
+      fake.valueHolds.add(hold);
+      c.setValue('width', 130);
+      final f = c.generate();
+      bumpScad('depth = 5;\n');
+      await c.ensureLoaded();
+      expect(c.values['width'], 130);
+      hold.complete();
+      await f;
+      await c.ensureLoaded();
+      expect(c.params.map((q) => q.name), ['depth']);
+    });
+  });
+
   test('generate renders then writes Last used', () async {
     await c.load();
     final hold = Completer<void>();

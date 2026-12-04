@@ -57,6 +57,9 @@ class FakeIndexer implements Indexer {
   }
 
   @override
+  void requeueScad(String path) => calls.add('requeue:$path');
+
+  @override
   Stream<void> get changes => _c;
   @override
   void setOverrides(Map<String, bool> o) {
