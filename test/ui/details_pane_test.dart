@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -9,6 +10,8 @@ import 'package:print_browser/index/index_db.dart';
 import 'package:print_browser/index/records.dart';
 import 'package:print_browser/library/project_detection.dart';
 import 'package:print_browser/platform/file_actions.dart';
+import 'package:print_browser/scad/openscad_renderer.dart';
+import 'package:print_browser/scad/scad_customizer.dart';
 import 'package:print_browser/server/server_status.dart';
 import 'package:print_browser/ui/details_pane.dart';
 
@@ -134,6 +137,33 @@ void main() {
       );
       await t.pump();
     }
+  }
+
+  FakeScadRenderer useScad() {
+    final r = FakeScadRenderer();
+    state = AppState(
+      settings: Settings(),
+      settingsFile: File('$root/../details_settings2_${tmp.hashCode}.json'),
+      openIndex: (rt, {previousRoot}) => (db: db, indexer: FakeIndexer()),
+      scad: r,
+    );
+    return r;
+  }
+
+  Future<void> addScad(String rel, {String? thumb, String? src}) async {
+    write(rel, src ?? 'width = 20; // [10:1:50]\ncube(width);\n');
+    final e = rec('$root/$rel', FileKind.scad);
+    db.upsert(
+      EntryRecord(
+        path: e.path,
+        parent: e.parent,
+        name: e.name,
+        kind: e.kind,
+        size: e.size,
+        mtimeMs: e.mtimeMs,
+        thumbPath: thumb,
+      ),
+    );
   }
 
   Future<void> pumpPaneNoSelection(WidgetTester t) => pumpPane(t, null);
@@ -331,4 +361,91 @@ void main() {
       expect(retries, 1);
     });
   }
+
+  group('scad', () {
+    final source = find.byKey(const ValueKey('scad-source'));
+    final generate = find.byKey(const ValueKey('customize-generate'));
+
+    testWidgets('without a thumbnail shows the source card and the form', (
+      t,
+    ) async {
+      final r = useScad();
+      await t.runAsync(() => state.chooseRoot(root));
+      await addScad('p.scad');
+      await pumpPane(t, 'p.scad');
+      expect(source, findsOneWidget);
+      expect(find.text('OpenSCAD source'), findsOneWidget);
+      expect(find.byKey(const ValueKey('toggle-3d')), findsNothing);
+      expect(find.byKey(const ValueKey('param-width')), findsOneWidget);
+      expect(r.calls, ['$root/p.scad']); // error lookup on selection
+    });
+
+    testWidgets('with a thumbnail shows the model preview', (t) async {
+      useScad();
+      await t.runAsync(() => state.chooseRoot(root));
+      await addScad('p.scad', thumb: '$root/none.png');
+      await pumpPane(t, 'p.scad');
+      expect(source, findsNothing);
+      expect(find.byKey(const ValueKey('toggle-3d')), findsOneWidget);
+    });
+
+    testWidgets('a failed index render shows its error', (t) async {
+      final r = useScad();
+      r.results['$root/p.scad'] = ScadError('ERROR: bad syntax');
+      await t.runAsync(() => state.chooseRoot(root));
+      await addScad('p.scad');
+      await pumpPane(t, 'p.scad');
+      expect(find.text('ERROR: bad syntax'), findsOneWidget);
+    });
+
+    testWidgets('unavailable renderer says so and has no form', (t) async {
+      final r = useScad();
+      r.available = false;
+      await t.runAsync(() => state.chooseRoot(root));
+      await addScad('p.scad');
+      await pumpPane(t, 'p.scad');
+      expect(find.text('OpenSCAD renderer unavailable'), findsOneWidget);
+      expect(generate, findsNothing);
+      expect(r.calls, isEmpty);
+    });
+
+    testWidgets('no parameters shows no form', (t) async {
+      useScad();
+      await t.runAsync(() => state.chooseRoot(root));
+      await addScad('lib.scad', src: 'module m() { cube(1); }\n');
+      await pumpPane(t, 'lib.scad');
+      expect(generate, findsNothing);
+    });
+
+    testWidgets('deselecting mid-render cancels it', (t) async {
+      final r = useScad();
+      final hold = Completer<void>();
+      r.valueHolds.add(hold);
+      await t.runAsync(() => state.chooseRoot(root));
+      await addScad('p.scad');
+      await pumpPane(t, 'p.scad');
+      await t.tap(generate);
+      await t.pump();
+      expect(
+        state.customizerFor('$root/p.scad').status,
+        CustomizeStatus.rendering,
+      );
+      state.select('$root/loose.stl');
+      await t.pump();
+      expect(r.valueCalls.single.cancel!.isCancelled, isTrue);
+      expect(state.customizerFor('$root/p.scad').status, CustomizeStatus.idle);
+    });
+
+    testWidgets('unmounting the pane cancels a running render', (t) async {
+      final r = useScad();
+      r.valueHolds.add(Completer<void>());
+      await t.runAsync(() => state.chooseRoot(root));
+      await addScad('p.scad');
+      await pumpPane(t, 'p.scad');
+      await t.tap(generate);
+      await t.pump();
+      await t.pumpWidget(const SizedBox());
+      expect(r.valueCalls.single.cancel!.isCancelled, isTrue);
+    });
+  });
 }

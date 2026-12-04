@@ -18,6 +18,7 @@ class ModelPreview extends StatefulWidget {
     this.onOpen,
     required this.webPreview,
     this.allow3d = true,
+    this.generatedStl,
   });
 
   final String path;
@@ -32,6 +33,10 @@ class ModelPreview extends StatefulWidget {
   /// False while the same model is shown in the large viewer, to avoid a
   /// second WebView.
   final bool allow3d;
+
+  /// A generated model (from the Customize form) to show in 3D at once,
+  /// instead of the file at [path].
+  final String? generatedStl;
 
   @override
   State<ModelPreview> createState() => _ModelPreviewState();
@@ -51,7 +56,8 @@ class _ModelPreviewState extends State<ModelPreview> {
     final status = widget.server;
     final server = status is ServerReady ? status.server : null;
     final thumb = widget.thumbPath;
-    final show3d = _show3d && widget.allow3d;
+    final generated = widget.generatedStl;
+    final show3d = (_show3d || generated != null) && widget.allow3d;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -60,7 +66,11 @@ class _ModelPreviewState extends State<ModelPreview> {
           child: show3d && status is ServerFailed
               ? ViewerUnavailable(failure: status, onRetry: widget.onRetry)
               : show3d && server != null
-              ? widget.webPreview(server.viewerUri(widget.path))
+              ? widget.webPreview(
+                  generated != null
+                      ? server.generatedViewerUri(generated)
+                      : server.viewerUri(widget.path),
+                )
               : thumb == null
               ? const Center(child: Icon(Icons.view_in_ar, size: 64))
               : Image.file(
@@ -83,7 +93,7 @@ class _ModelPreviewState extends State<ModelPreview> {
                   ServerFailed() => '3D (unavailable)',
                   ServerReady() => '3D',
                 }),
-                selected: _show3d,
+                selected: show3d,
                 // Enabled when failed too, so the error and Retry are reachable.
                 onSelected: status is ServerStarting
                     ? null

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/gestures.dart';
@@ -103,6 +104,31 @@ void main() {
     expect(header, findsOneWidget);
     expect(find.text('WEB http://x/viewer?f=/r/A/a.stl'), findsOneWidget);
     expect(card('/r/A/b.3mf'), findsNothing); // grid is replaced
+  });
+
+  testWidgets('a scad with a generated model uses the generated URI', (
+    t,
+  ) async {
+    final renderer = FakeScadRenderer();
+    state = AppState(
+      settings: Settings(),
+      settingsFile: File('${tmp.path}/settings2.json'),
+      openIndex: (root, {previousRoot}) => (db: db, indexer: FakeIndexer()),
+      scad: renderer,
+    );
+    db.upsert(rec('/r/A/p.scad', FileKind.scad, thumb: '/t/p.png'));
+    await t.runAsync(() => state.chooseRoot('/r'));
+    state.openFolder('/r/A');
+    state.openViewer('/r/A/p.scad', ['/r/A/p.scad']);
+    await pumpScreen(t);
+    expect(find.text('WEB http://x/viewer?f=/r/A/p.scad'), findsOneWidget);
+    unawaited(state.customizerFor('/r/A/p.scad').generate());
+    await t.pump();
+    await t.pump();
+    expect(
+      find.text('WEB http://x/viewer?g=/r/A/p.scad.generated.stl'),
+      findsOneWidget,
+    );
   });
 
   testWidgets('cmd-click on a model card toggles selection at once', (t) async {

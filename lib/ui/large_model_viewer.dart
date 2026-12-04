@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
 import '../app/app_state.dart';
+import '../server/local_server.dart';
 import '../server/server_status.dart';
 import 'previews/viewer_unavailable.dart';
 import 'previews/web_preview.dart';
@@ -37,6 +38,31 @@ class LargeModelViewer extends StatelessWidget {
       case 'ArrowRight':
         state.viewerStep(1);
     }
+  }
+
+  /// A scad shows the model its customizer generated, if any.
+  Widget _viewer(String path, LocalServer server) {
+    final renderer = state.scad;
+    if (!path.toLowerCase().endsWith('.scad') || renderer == null) {
+      return KeyedSubtree(
+        key: ValueKey(path),
+        child: webPreview(server.viewerUri(path), onKey: _onWebKey),
+      );
+    }
+    final customizer = state.customizerFor(path);
+    return ListenableBuilder(
+      listenable: customizer,
+      builder: (context, _) {
+        final stl = customizer.generatedStl;
+        final uri = stl != null
+            ? server.generatedViewerUri(stl)
+            : server.viewerUri(path);
+        return KeyedSubtree(
+          key: ValueKey(uri),
+          child: webPreview(uri, onKey: _onWebKey),
+        );
+      },
+    );
   }
 
   @override
@@ -90,10 +116,7 @@ class LargeModelViewer extends StatelessWidget {
             ),
             Expanded(
               child: switch (server.value) {
-                ServerReady(:final server) => KeyedSubtree(
-                  key: ValueKey(path),
-                  child: webPreview(server.viewerUri(path), onKey: _onWebKey),
-                ),
+                ServerReady(:final server) => _viewer(path, server),
                 ServerStarting() => const Center(
                   child: Text('Starting viewer…'),
                 ),

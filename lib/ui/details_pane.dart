@@ -11,11 +11,14 @@ import '../formats/three_mf.dart';
 import '../index/records.dart';
 import '../library/project_detection.dart';
 import '../platform/file_actions.dart';
+import '../scad/openscad_renderer.dart';
+import '../scad/scad_customizer.dart';
 import '../server/server_status.dart';
 import 'format.dart';
 import 'previews/image_preview.dart';
 import 'previews/model_preview.dart';
 import 'previews/pdf_preview.dart';
+import 'previews/scad_customize_section.dart';
 import 'previews/text_preview.dart';
 import 'previews/web_preview.dart';
 
@@ -174,7 +177,8 @@ class _DetailsPaneState extends State<DetailsPane> {
                   ),
           ),
         ];
-      case FileKind.scad: // Task 10 replaces this
+      case FileKind.scad:
+        return [_scadPreview(e, server)];
       case FileKind.other:
         return [
           const SizedBox(
@@ -184,6 +188,42 @@ class _DetailsPaneState extends State<DetailsPane> {
           ),
         ];
     }
+  }
+
+  Widget _scadPreview(EntryRecord e, ServerStatus server) {
+    final renderer = state.scad;
+    final available = renderer != null && renderer.available;
+    if (!isModelEntry(e)) {
+      return SizedBox(
+        key: const ValueKey('scad-source'),
+        height: 120,
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            const Icon(Icons.code, size: 64),
+            Text(
+              available ? 'OpenSCAD source' : 'OpenSCAD renderer unavailable',
+            ),
+          ],
+        ),
+      );
+    }
+    ModelPreview preview(String? generated) => ModelPreview(
+      path: e.path,
+      thumbPath: e.thumbPath,
+      server: server,
+      onRetry: widget.onRetryServer,
+      onOpen: () => _guard(() => widget.actions.open(e.path)),
+      webPreview: widget.previewBuilder,
+      allow3d: !(state.viewerOpen && state.viewerPath == e.path),
+      generatedStl: generated,
+    );
+    if (!available) return preview(null);
+    final customizer = state.customizerFor(e.path);
+    return ListenableBuilder(
+      listenable: customizer,
+      builder: (context, _) => preview(customizer.generatedStl),
+    );
   }
 
   // ---- info --------------------------------------------------------------
@@ -235,6 +275,13 @@ class _DetailsPaneState extends State<DetailsPane> {
 
   List<Widget> _body(EntryRecord e) {
     if (e.kind == FileKind.threeMf) return [_threeMfMetadata(e)];
+    if (e.kind == FileKind.scad) {
+      final renderer = state.scad;
+      if (renderer == null || !renderer.available) return const [];
+      return [
+        _ScadBody(key: ValueKey('scad:${e.path}'), state: state, entry: e),
+      ];
+    }
     if (e.kind != FileKind.folder) return const [];
     final role = state.roleOf(e.path);
     return [
@@ -415,5 +462,82 @@ class _DetailsPaneState extends State<DetailsPane> {
           ),
       ],
     ];
+  }
+}
+
+/// `load()` runs once per controller, however often the pane rebuilds.
+final Expando<Future<void>> _loads = Expando('scad customizer load');
+
+/// The Customize form for the selected `.scad`. Stops its render when the
+/// pane stops showing this file.
+class _ScadBody extends StatefulWidget {
+  const _ScadBody({super.key, required this.state, required this.entry});
+
+  final AppState state;
+  final EntryRecord entry;
+
+  @override
+  State<_ScadBody> createState() => _ScadBodyState();
+}
+
+class _ScadBodyState extends State<_ScadBody> {
+  late final ScadCustomizer _customizer = widget.state.customizerFor(
+    widget.entry.path,
+  );
+  late final Future<void> _loaded = _loads[_customizer] ??= _customizer.load();
+  String? _indexError;
+
+  @override
+  void initState() {
+    super.initState();
+    // Without a thumbnail the index render failed or was empty; show why.
+    if (widget.entry.thumbPath == null) {
+      widget.state.scad!.renderDefault(widget.entry.path).then((r) {
+        if (mounted && r is ScadError) setState(() => _indexError = r.log);
+      }, onError: (_) {});
+    }
+  }
+
+  @override
+  void dispose() {
+    _customizer.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (_indexError != null)
+          Container(
+            margin: const EdgeInsets.only(bottom: 8),
+            padding: const EdgeInsets.all(8),
+            constraints: const BoxConstraints(maxHeight: 200),
+            color: theme.colorScheme.surfaceContainerHighest,
+            child: SingleChildScrollView(
+              child: SelectableText(
+                _indexError!,
+                style: const TextStyle(fontFamily: 'Menlo', fontSize: 12),
+              ),
+            ),
+          ),
+        FutureBuilder<void>(
+          future: _loaded,
+          builder: (context, snap) {
+            if (snap.connectionState != ConnectionState.done) {
+              return const Center(child: CircularProgressIndicator());
+            }
+            return ListenableBuilder(
+              listenable: _customizer,
+              builder: (context, _) => _customizer.params.isEmpty
+                  ? const SizedBox.shrink()
+                  : ScadCustomizeSection(customizer: _customizer),
+            );
+          },
+        ),
+      ],
+    );
   }
 }
