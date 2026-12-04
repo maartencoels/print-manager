@@ -75,14 +75,15 @@ Future<void> main() async {
     readPasteboard: bridge.readPasteboardFiles,
     writePasteboard: bridge.copyToPasteboard,
   );
-  runApp(PrintBrowserApp(state: state));
+  runApp(PrintBrowserApp(state: state, scad: scad));
   unawaited(state.start());
 }
 
 /// Owns the [LocalServer] (one per root) and wires the real collaborators.
 class PrintBrowserApp extends StatefulWidget {
-  const PrintBrowserApp({super.key, required this.state});
+  const PrintBrowserApp({super.key, required this.state, required this.scad});
   final AppState state;
+  final ScadRenderService scad;
 
   @override
   State<PrintBrowserApp> createState() => _PrintBrowserAppState();
@@ -127,6 +128,10 @@ class _PrintBrowserAppState extends State<PrintBrowserApp> {
           root: root,
           loadAsset: (a) async =>
               (await rootBundle.load(a)).buffer.asUint8List(),
+          scadMesh: (p) async => switch (await widget.scad.renderDefault(p)) {
+            ScadOk(:final stlPath) => stlPath,
+            _ => null,
+          },
         )
         .then((s) {
           if (_disposed || gen != _generation) {

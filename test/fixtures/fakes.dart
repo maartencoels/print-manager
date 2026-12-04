@@ -14,6 +14,8 @@ class FakeServer implements LocalServer {
   @override
   Uri fileUri(String f) => Uri.parse('http://x/file?p=$f');
   @override
+  Uri generatedViewerUri(String f) => Uri.parse('http://x/viewer?g=$f');
+  @override
   dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
 }
 

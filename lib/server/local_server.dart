@@ -12,13 +12,20 @@ import '../formats/three_mf.dart';
 /// assets and, read-only, files inside [root]. Every URL starts with a random
 /// token so other local processes/pages cannot probe it.
 class LocalServer {
-  LocalServer._(this._server, this._token, this._root, this._loadAsset) {
+  LocalServer._(
+    this._server,
+    this._token,
+    this._root,
+    this._loadAsset,
+    this._scadMesh,
+  ) {
     _server.listen(_handle);
   }
 
   static Future<LocalServer> start({
     required String root,
     required Future<Uint8List> Function(String assetPath) loadAsset,
+    Future<String?> Function(String scadPath)? scadMesh,
   }) async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     final rnd = Random.secure();
@@ -26,13 +33,18 @@ class LocalServer {
       16,
       (_) => rnd.nextInt(256).toRadixString(16).padLeft(2, '0'),
     ).join();
-    return LocalServer._(server, token, _canonical(root), loadAsset);
+    return LocalServer._(server, token, _canonical(root), loadAsset, scadMesh);
   }
 
   final HttpServer _server;
   final String _token;
   final String _root;
   final Future<Uint8List> Function(String) _loadAsset;
+  final Future<String?> Function(String)? _scadMesh;
+
+  /// Absolute, canonical paths of generated files the viewer may fetch from
+  /// outside the root.
+  final _generated = <String>{};
 
   Uri fileUri(String filePath) => Uri(
     scheme: 'http',
@@ -51,17 +63,49 @@ class LocalServer {
     queryParameters: {'path': filePath},
   );
 
+  /// Serves a `.scad` file's rendered STL.
+  Uri scadUri(String filePath) => Uri(
+    scheme: 'http',
+    host: '127.0.0.1',
+    port: _server.port,
+    pathSegments: [_token, 'scad'],
+    queryParameters: {'path': filePath},
+  );
+
+  /// Registers [stlFile] (an app-generated model, possibly outside the root)
+  /// and returns a viewer URI that shows it.
+  Uri generatedViewerUri(String stlFile) {
+    _generated.add(_resolveLenient(p.canonicalize(stlFile)));
+    return _viewerFor(
+      Uri(
+        scheme: 'http',
+        host: '127.0.0.1',
+        port: _server.port,
+        pathSegments: [_token, 'generated'],
+        queryParameters: {'path': stlFile},
+      ),
+    );
+  }
+
+  Uri _viewerFor(Uri file) => Uri(
+    scheme: 'http',
+    host: '127.0.0.1',
+    port: _server.port,
+    pathSegments: [_token, 'viewer', 'index.html'],
+    queryParameters: {'file': file.toString()},
+  );
+
   Uri viewerUri(String filePath) => Uri(
     scheme: 'http',
     host: '127.0.0.1',
     port: _server.port,
     pathSegments: [_token, 'viewer', 'index.html'],
     queryParameters: {
-      'file':
-          (filePath.toLowerCase().endsWith('.3mf')
-                  ? meshUri(filePath)
-                  : fileUri(filePath))
-              .toString(),
+      'file': (switch (p.extension(filePath).toLowerCase()) {
+        '.3mf' => meshUri(filePath),
+        '.scad' => scadUri(filePath),
+        _ => fileUri(filePath),
+      }).toString(),
     },
   );
 
@@ -109,6 +153,12 @@ class LocalServer {
       }
       if (segs[1] == 'mesh' && segs.length == 2) {
         return await _serveMesh(req, req.uri.queryParameters['path']);
+      }
+      if (segs[1] == 'scad' && segs.length == 2) {
+        return await _serveScad(req, req.uri.queryParameters['path']);
+      }
+      if (segs[1] == 'generated' && segs.length == 2) {
+        return await _serveGenerated(req, req.uri.queryParameters['path']);
       }
       if (segs[1] == 'viewer' && segs.length > 2) {
         return await _serveAsset(req, segs.sublist(2));
@@ -200,6 +250,40 @@ class LocalServer {
       ..headers.contentType = ContentType('model', 'stl')
       ..contentLength = stl.length;
     if (req.method != 'HEAD') req.response.add(stl);
+    await req.response.close();
+  }
+
+  Future<void> _serveScad(HttpRequest req, String? path) async {
+    final resolved = await _checkedFile(req, path);
+    if (resolved == null) return;
+    final render = _scadMesh;
+    final stlPath = render == null ? null : await render(resolved);
+    if (stlPath == null || !File(stlPath).existsSync()) {
+      return await _fail(req, HttpStatus.unprocessableEntity);
+    }
+    await _sendFile(req, File(stlPath), ContentType('model', 'stl'));
+  }
+
+  Future<void> _serveGenerated(HttpRequest req, String? path) async {
+    if (path == null || path.isEmpty || !p.isAbsolute(path)) {
+      return await _fail(req, HttpStatus.notFound);
+    }
+    final resolved = _resolveLenient(p.canonicalize(path));
+    if (!_generated.contains(resolved)) {
+      return await _fail(req, HttpStatus.forbidden);
+    }
+    if (FileSystemEntity.typeSync(resolved) != FileSystemEntityType.file) {
+      return await _fail(req, HttpStatus.notFound);
+    }
+    await _sendFile(req, File(resolved), _contentType(resolved));
+  }
+
+  Future<void> _sendFile(HttpRequest req, File file, ContentType type) async {
+    req.response
+      ..headers.contentType = type
+      ..contentLength = await file.length();
+    if (req.method == 'HEAD') return await req.response.close();
+    await req.response.addStream(file.openRead());
     await req.response.close();
   }
 

@@ -180,4 +180,79 @@ void main() {
       contains('/file?'),
     );
   });
+
+  group('scad and generated', () {
+    final stl = Uint8List.fromList([9, 8, 7]);
+    late LocalServer scadServer;
+    late List<String> scadCalls;
+    String? scadResult;
+
+    setUp(() async {
+      scadCalls = [];
+      scadResult = '${tmp.path}/render.stl';
+      await File('$root/sub/a.scad').writeAsString('cube(1);');
+      await File('${tmp.path}/out.scad').writeAsString('cube(1);');
+      await File('${tmp.path}/render.stl').writeAsBytes(stl);
+      scadServer = await LocalServer.start(
+        root: root,
+        loadAsset: loadAsset,
+        scadMesh: (path) async {
+          scadCalls.add(path);
+          return scadResult;
+        },
+      );
+    });
+
+    tearDown(() => scadServer.close());
+
+    Uri scadUri(String path) =>
+        Uri.parse(scadServer.viewerUri(path).queryParameters['file']!);
+
+    test('viewerUri points scad files at the scad route', () {
+      expect(
+        scadServer.viewerUri('/r/a.scad').queryParameters['file'],
+        contains('/scad'),
+      );
+    });
+
+    test('serves the rendered STL for a scad inside the root', () async {
+      final (status, type, body) = await get(scadUri('$root/sub/a.scad'));
+      expect(status, 200);
+      expect(type, startsWith('model/stl'));
+      expect(body, stl);
+      expect(scadCalls.single, endsWith('sub/a.scad'));
+    });
+
+    test('422 when the render yields no mesh', () async {
+      scadResult = null;
+      final (status, _, _) = await get(scadUri('$root/sub/a.scad'));
+      expect(status, 422);
+    });
+
+    test('403 without rendering for a scad outside the root', () async {
+      final (status, _, _) = await get(scadUri('${tmp.path}/out.scad'));
+      expect(status, 403);
+      expect(scadCalls, isEmpty);
+    });
+
+    test('generated serves only registered paths', () async {
+      final gen = '${tmp.path}/gen.stl';
+      await File(gen).writeAsBytes(stl);
+      final other = '${tmp.path}/other.stl';
+      await File(other).writeAsBytes(stl);
+      final fileUrl = scadServer
+          .generatedViewerUri(gen)
+          .queryParameters['file']!;
+      expect(fileUrl, contains('/generated'));
+      final (ok, _, body) = await get(Uri.parse(fileUrl));
+      expect(ok, 200);
+      expect(body, stl);
+      final base = Uri.parse(fileUrl);
+      Uri generated(String path) =>
+          base.replace(queryParameters: {'path': path});
+      expect((await get(generated(other))).$1, 403);
+      expect((await get(generated('${tmp.path}/root/../other.stl'))).$1, 403);
+      expect((await get(generated('${tmp.path}/x/../gen.stl'))).$1, 200);
+    });
+  });
 }

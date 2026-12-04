@@ -35,8 +35,8 @@ async function main() {
   const buffer = await res.arrayBuffer();
 
   let object;
-  // 3MF files arrive already converted to STL by the /mesh route.
-  if (name.endsWith('.stl') || name.endsWith('.3mf')) {
+  // 3MF and scad files arrive already converted to STL by the /mesh and /scad routes.
+  if (name.endsWith('.stl') || name.endsWith('.3mf') || name.endsWith('.scad')) {
     const geometry = new STLLoader().parse(buffer);
     geometry.computeVertexNormals();
     object = new THREE.Mesh(geometry,
