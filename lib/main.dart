@@ -15,6 +15,7 @@ import 'index/indexer.dart';
 import 'organize/file_operations.dart';
 import 'platform/file_actions.dart';
 import 'platform/native_bridge.dart';
+import 'scad/openscad_renderer.dart';
 import 'server/local_server.dart';
 import 'server/server_status.dart';
 import 'ui/browser_screen.dart';
@@ -29,6 +30,9 @@ Future<void> main() async {
   final settingsFile = File(p.join(support, 'settings.json'));
   final settings = await Settings.load(settingsFile);
   final bridge = NativeBridge();
+  final scad = await OpenScadRenderer.create(
+    cacheDir: p.join(support, 'cache', 'scad'),
+  );
 
   ({IndexDb db, Indexer indexer}) openIndex(
     String root, {
@@ -57,6 +61,7 @@ Future<void> main() async {
         db: db,
         thumbsDir: thumbs.path,
         pdfText: bridge.pdfText,
+        scad: scad,
         overrides: settings.projectOverrides,
       ),
     );

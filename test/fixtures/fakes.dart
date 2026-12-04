@@ -1,7 +1,10 @@
+import 'dart:io';
+
 import 'package:print_browser/core/file_kind.dart';
 import 'package:print_browser/index/indexer.dart';
 import 'package:print_browser/index/records.dart';
 import 'package:print_browser/platform/file_actions.dart';
+import 'package:print_browser/scad/openscad_renderer.dart';
 import 'package:print_browser/server/local_server.dart';
 
 class FakeServer implements LocalServer {
@@ -64,12 +67,7 @@ class FakeIndexer implements Indexer {
   dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
 }
 
-EntryRecord rec(
-  String path,
-  FileKind kind, {
-  String? thumb,
-  int mtimeMs = 1,
-}) {
+EntryRecord rec(String path, FileKind kind, {String? thumb, int mtimeMs = 1}) {
   final i = path.lastIndexOf('/');
   return EntryRecord(
     path: path,
@@ -80,4 +78,39 @@ EntryRecord rec(
     mtimeMs: mtimeMs,
     thumbPath: thumb,
   );
+}
+
+/// Scripted [ScadRenderService]. `results` is keyed by scad path; a path
+/// without an entry renders as [ScadEmpty].
+class FakeScadRenderer implements ScadRenderService {
+  final results = <String, ScadResult>{};
+  final calls = <String>[];
+  @override
+  bool available = true;
+
+  @override
+  Future<ScadResult> renderDefault(
+    String scadPath, {
+    Duration timeout = const Duration(seconds: 120),
+  }) async {
+    calls.add(scadPath);
+    return results[scadPath] ?? ScadEmpty('');
+  }
+
+  @override
+  Future<ScadResult> renderValues(
+    String scadPath,
+    Map<String, String> values, {
+    RenderCancel? cancel,
+  }) => throw UnimplementedError();
+
+  @override
+  int sidecarStamp(String scadPath) {
+    final json = File(
+      '${scadPath.substring(0, scadPath.length - '.scad'.length)}.json',
+    );
+    return json.existsSync()
+        ? json.lastModifiedSync().millisecondsSinceEpoch
+        : 0;
+  }
 }

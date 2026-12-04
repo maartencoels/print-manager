@@ -22,9 +22,8 @@ class VersionLabel extends StatelessWidget {
     if (injected != null) return _label(context, injected);
     return FutureBuilder<String>(
       future: versionLabelText(),
-      builder: (context, snap) => snap.hasData
-          ? _label(context, snap.data!)
-          : const SizedBox.shrink(),
+      builder: (context, snap) =>
+          snap.hasData ? _label(context, snap.data!) : const SizedBox.shrink(),
     );
   }
 

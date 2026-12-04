@@ -8,7 +8,9 @@ import 'package:print_browser/core/file_kind.dart';
 import 'package:print_browser/index/index_db.dart';
 import 'package:print_browser/index/indexer.dart';
 import 'package:print_browser/library/project_detection.dart';
+import 'package:print_browser/scad/openscad_renderer.dart';
 
+import '../fixtures/fakes.dart';
 import '../fixtures/fixtures.dart';
 
 Uint8List jpg() =>
@@ -24,6 +26,7 @@ void main() {
   late Indexer indexer;
   late List<(String, ExtractEvent)> events;
   var pdfThrowsFor = <String>{};
+  late FakeScadRenderer scad;
 
   Future<void> setUpTree(Map<String, Object> files) async {
     tree = await makeTree(files);
@@ -32,8 +35,10 @@ void main() {
     db = IndexDb.memory(root: root);
     events = [];
     pdfThrowsFor = {};
+    scad = FakeScadRenderer();
     indexer = Indexer(
       root: root,
+      scad: scad,
       db: db,
       thumbsDir: '${thumbs.path}/thumbs',
       pdfText: (path) async {
@@ -65,6 +70,103 @@ void main() {
     final f = File(path);
     f.setLastModifiedSync(f.lastModifiedSync().add(const Duration(seconds: 5)));
   }
+
+  group('scad thumbnails', () {
+    late File stl;
+    setUp(() {
+      stl = File('${Directory.systemTemp.createTempSync('pb_stl').path}/o.stl')
+        ..writeAsBytesSync(binaryStl(unitTetra));
+    });
+    tearDown(() => stl.parent.deleteSync(recursive: true));
+
+    String thumbOf(String path) => db.get(path)!.thumbPath!;
+
+    test(
+      'a rendered scad gets a thumbnail and its folder is a project',
+      () async {
+        await setUpTree({'f/x.scad': 'cube(1);'});
+        scad.results['$root/f/x.scad'] = ScadOk(stl.path);
+        final stats = await indexer.scan();
+        expect(stats.failed, 0);
+        expect(File(thumbOf('$root/f/x.scad')).existsSync(), isTrue);
+        expect(db.roleOf('$root/f'), FolderRole.project);
+      },
+    );
+
+    test('an empty render has no thumbnail and is not a failure', () async {
+      await setUpTree({'f/x.scad': 'module m(){}'});
+      scad.results['$root/f/x.scad'] = ScadEmpty('log');
+      final stats = await indexer.scan();
+      expect(stats.failed, 0);
+      expect(db.get('$root/f/x.scad')!.thumbPath, isNull);
+      expect(db.roleOf('$root/f'), isNot(FolderRole.project));
+    });
+
+    test('a render error has no thumbnail and counts as failed', () async {
+      await setUpTree({'f/x.scad': 'bad('});
+      scad.results['$root/f/x.scad'] = ScadError('log');
+      final stats = await indexer.scan();
+      expect(stats.failed, 1);
+      expect(db.get('$root/f/x.scad')!.thumbPath, isNull);
+    });
+
+    test('no renderer or an unavailable one never renders', () async {
+      await setUpTree({'f/x.scad': 'cube(1);'});
+      scad.results['$root/f/x.scad'] = ScadOk(stl.path);
+      scad.available = false;
+      final stats = await indexer.scan();
+      expect(stats.failed, 0);
+      expect(scad.calls, isEmpty);
+      expect(db.get('$root/f/x.scad')!.thumbPath, isNull);
+
+      final bareDb = IndexDb.memory(root: root);
+      final bare = Indexer(
+        root: root,
+        db: bareDb,
+        thumbsDir: '${thumbs.path}/thumbs2',
+        pdfText: (_) async => '',
+      );
+      expect((await bare.scan()).failed, 0);
+      bare.dispose();
+      bareDb.close();
+    });
+
+    test('sidecar change re-renders sibling scad', () async {
+      await setUpTree({'f/x.scad': 'cube(1);', 'f/x.json': '{}'});
+      final path = '$root/f/x.scad';
+      scad.results[path] = ScadOk(stl.path);
+      await indexer.scan();
+      final first = thumbOf(path);
+      expect(scad.calls, [path]);
+
+      File('$root/f/x.json')
+        ..writeAsStringSync('{"a":1}')
+        ..setLastModifiedSync(DateTime.now().add(const Duration(minutes: 1)));
+      await indexer.scan();
+      expect(scad.calls, [path, path]);
+      expect(thumbOf(path), isNot(first));
+    });
+
+    test('deleting the sidecar re-renders sibling scad', () async {
+      await setUpTree({'f/x.scad': 'cube(1);', 'f/x.json': '{}'});
+      final path = '$root/f/x.scad';
+      scad.results[path] = ScadOk(stl.path);
+      await indexer.scan();
+      final first = thumbOf(path);
+      File('$root/f/x.json').deleteSync();
+      await indexer.scan();
+      expect(scad.calls, [path, path]);
+      expect(thumbOf(path), isNot(first));
+    });
+
+    test('an unchanged second scan makes no render call', () async {
+      await setUpTree({'f/x.scad': 'cube(1);'});
+      scad.results['$root/f/x.scad'] = ScadOk(stl.path);
+      await indexer.scan();
+      await indexer.scan();
+      expect(scad.calls, hasLength(1));
+    });
+  });
 
   test('an unrendered scad does not make its folder a project', () async {
     await setUpTree({'lib/helpers.scad': 'module m(){}'});

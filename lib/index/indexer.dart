@@ -12,6 +12,7 @@ import '../core/file_kind.dart';
 import '../formats/stl.dart';
 import '../formats/three_mf.dart';
 import '../library/project_detection.dart';
+import '../scad/openscad_renderer.dart';
 import '../thumbnails/renderer.dart';
 import 'folder_info.dart';
 import 'index_db.dart';
@@ -80,6 +81,7 @@ class Indexer {
     required this.pdfText,
     Map<String, bool> overrides = const {},
     this.onExtract,
+    this.scad,
   }) : root = root.length > 1 && root.endsWith('/')
            ? root.substring(0, root.length - 1)
            : root,
@@ -95,6 +97,10 @@ class Indexer {
 
   /// Test/diagnostic hook called once per extraction step per file.
   final void Function(String path, ExtractEvent event)? onExtract;
+
+  /// Renders `.scad` files to STL for their thumbnails. Null, or not
+  /// [ScadRenderService.available], leaves `.scad` files unrendered.
+  final ScadRenderService? scad;
 
   Map<String, bool> _overrides;
   Map<String, FolderRole>? _lastRoles;
@@ -294,6 +300,20 @@ class Indexer {
         changedFiles.add((f, true));
       } else if (fp.$1 != f.size || fp.$2 != f.mtimeMs) {
         changedFiles.add((f, false));
+      }
+    }
+
+    // A sidecar that changed or vanished changes its sibling scad's default
+    // render, so that scad is extracted again (its thumbnail key includes the
+    // sidecar stamp).
+    final queuedPaths = {for (final c in changedFiles) c.$1.path};
+    final foundByPath = {for (final f in found) f.path: f};
+    for (final json in [...queuedPaths, ...gone]) {
+      if (!json.endsWith('.json')) continue;
+      final scadPath = '${json.substring(0, json.length - 5)}.scad';
+      final sibling = foundByPath[scadPath];
+      if (sibling != null && !sibling.isDir && queuedPaths.add(scadPath)) {
+        changedFiles.add((sibling, false));
       }
     }
 
@@ -519,8 +539,11 @@ class Indexer {
   // ------------------------------------------------------------- extraction
 
   String _thumbFile(_Found f) {
+    final stamp = kindForPath(f.path) == FileKind.scad && scad != null
+        ? '|${scad!.sidecarStamp(f.path)}'
+        : '';
     final key = sha1
-        .convert(utf8.encode('${f.name}|${f.size}|${f.mtimeMs}'))
+        .convert(utf8.encode('${f.name}|${f.size}|${f.mtimeMs}$stamp'))
         .toString();
     return '$thumbsDir/$key.png';
   }
@@ -575,9 +598,32 @@ class Indexer {
         case FileKind.pdf:
           onExtract?.call(f.path, ExtractEvent.parsed);
           return _Extracted(text: _cap(await pdfText(f.path)));
+        case FileKind.scad:
+          final renderer = scad;
+          if (renderer == null || !renderer.available) return _Extracted();
+          final thumb = _thumbFile(f);
+          if (File(thumb).existsSync()) {
+            onExtract?.call(f.path, ExtractEvent.thumbnailCacheHit);
+            return _Extracted(thumbPath: thumb);
+          }
+          // The renderer keeps state and runs on this isolate; it limits
+          // itself to two concurrent renders. Only the STL parse and
+          // thumbnail render go to a worker isolate.
+          final result = await renderer.renderDefault(f.path);
+          switch (result) {
+            case ScadOk(:final stlPath):
+              onExtract?.call(f.path, ExtractEvent.parsed);
+              final r = await Isolate.run(
+                () => _extractFile(stlPath, FileKind.stl, thumb),
+              );
+              return _Extracted(thumbPath: r.wroteThumb ? thumb : null);
+            case ScadError():
+              return _Extracted(failed: true);
+            case ScadEmpty() || ScadCancelled() || ScadUnavailable():
+              return _Extracted();
+          }
         case FileKind.folder:
         case FileKind.other:
-        case FileKind.scad:
           return _Extracted();
       }
     } catch (_) {
