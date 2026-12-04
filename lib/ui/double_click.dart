@@ -46,7 +46,7 @@ VoidCallback? doubleClickAction(
   List<String> Function() visible,
 ) {
   if (entry.kind == FileKind.folder) return () => state.openFolder(entry.path);
-  if (isModelKind(entry.kind)) {
+  if (isModelEntry(entry)) {
     return () => state.openViewer(entry.path, visible());
   }
   return null;

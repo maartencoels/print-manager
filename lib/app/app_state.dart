@@ -28,7 +28,7 @@ typedef OpenIndex = ({IndexDb db, Indexer indexer}) Function(
 });
 
 Set<FileKind> kindsFor(GridFilter f) => switch (f) {
-  GridFilter.models => {FileKind.stl, FileKind.threeMf},
+  GridFilter.models => {FileKind.stl, FileKind.threeMf, FileKind.scad},
   GridFilter.images => {FileKind.image},
   GridFilter.documents => {FileKind.pdf, FileKind.text, FileKind.markdown},
   GridFilter.all => {
@@ -309,7 +309,7 @@ class AppState extends ChangeNotifier {
     if (db == null) return;
     final models = [
       for (final p in fromOrdered)
-        if (db.get(p) case final e? when isModelKind(e.kind)) p,
+        if (db.get(p) case final e? when isModelEntry(e)) p,
     ];
     if (!models.contains(path)) return;
     _viewerList = models;

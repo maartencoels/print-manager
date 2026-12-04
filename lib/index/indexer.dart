@@ -407,7 +407,7 @@ class Indexer {
     for (final e in all) {
       if (e.kind == FileKind.folder) {
         folderPaths.add(e.path);
-      } else if (isModelKind(e.kind)) {
+      } else if (isModelEntry(e)) {
         modelCount[e.parent] = (modelCount[e.parent] ?? 0) + 1;
       }
     }
@@ -577,6 +577,7 @@ class Indexer {
           return _Extracted(text: _cap(await pdfText(f.path)));
         case FileKind.folder:
         case FileKind.other:
+        case FileKind.scad:
           return _Extracted();
       }
     } catch (_) {
@@ -648,6 +649,7 @@ _FileResult _extractFile(String path, FileKind kind, String? thumbFile) {
     case FileKind.folder:
     case FileKind.pdf:
     case FileKind.other:
+    case FileKind.scad:
       return const _FileResult('', false);
   }
 }

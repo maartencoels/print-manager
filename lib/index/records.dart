@@ -35,3 +35,8 @@ class SearchHit {
   /// Best bm25 among the members (lower is better).
   final double rank;
 }
+
+/// Whether [e] counts as a model: STL/3MF always, an OpenSCAD source only once
+/// it has rendered to geometry (it then has a thumbnail).
+bool isModelEntry(EntryRecord e) =>
+    isModelKind(e.kind) || (e.kind == FileKind.scad && e.thumbPath != null);

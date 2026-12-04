@@ -12,6 +12,7 @@ IconData iconForKind(FileKind k) => switch (k) {
   FileKind.image => Icons.image,
   FileKind.pdf => Icons.picture_as_pdf,
   FileKind.text || FileKind.markdown => Icons.description,
+  FileKind.scad => Icons.code,
   FileKind.other => Icons.insert_drive_file,
 };
 

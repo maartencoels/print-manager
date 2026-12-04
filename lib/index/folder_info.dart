@@ -8,6 +8,7 @@ int thumbRank(EntryRecord e) => switch (e.kind) {
   FileKind.image => e.name.toLowerCase().contains('preview_featured') ? 0 : 1,
   FileKind.threeMf => 2,
   FileKind.stl => 3,
+  FileKind.scad => 3,
   _ => 99,
 };
 

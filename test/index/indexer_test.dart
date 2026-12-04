@@ -66,6 +66,13 @@ void main() {
     f.setLastModifiedSync(f.lastModifiedSync().add(const Duration(seconds: 5)));
   }
 
+  test('an unrendered scad does not make its folder a project', () async {
+    await setUpTree({'lib/helpers.scad': 'module m(){}'});
+    await indexer.scan();
+    expect(db.get('$root/lib/helpers.scad')!.kind, FileKind.scad);
+    expect(db.roleOf('$root/lib'), isNot(FolderRole.project));
+  });
+
   test('first scan indexes everything except hidden files', () async {
     await setUpTree(basicTree());
     final s = await indexer.scan();

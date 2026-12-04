@@ -1,4 +1,4 @@
-enum FileKind { folder, stl, threeMf, image, pdf, text, markdown, other }
+enum FileKind { folder, stl, threeMf, image, pdf, text, markdown, other, scad }
 
 const genericFolderNames = {
   'files',
@@ -24,6 +24,7 @@ FileKind kindForPath(String path) {
     'stl' => FileKind.stl,
     '3mf' => FileKind.threeMf,
     'pdf' => FileKind.pdf,
+    'scad' => FileKind.scad,
     'txt' => FileKind.text,
     'md' || 'markdown' => FileKind.markdown,
     _ => FileKind.other,

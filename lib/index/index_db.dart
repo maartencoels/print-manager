@@ -16,6 +16,7 @@ const _kindCodes = {
   FileKind.text: 5,
   FileKind.markdown: 6,
   FileKind.other: 7,
+  FileKind.scad: 8,
 };
 const _roleCodes = {
   FolderRole.project: 0,

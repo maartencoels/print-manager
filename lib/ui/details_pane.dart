@@ -174,6 +174,7 @@ class _DetailsPaneState extends State<DetailsPane> {
                   ),
           ),
         ];
+      case FileKind.scad: // Task 10 replaces this
       case FileKind.other:
         return [
           const SizedBox(
@@ -367,9 +368,9 @@ class _DetailsPaneState extends State<DetailsPane> {
     final models = [
       for (final m in db.descendants(
         project.path,
-        kinds: {FileKind.stl, FileKind.threeMf},
+        kinds: {FileKind.stl, FileKind.threeMf, FileKind.scad},
       ))
-        if (!isHiddenName(m.name)) m,
+        if (!isHiddenName(m.name) && isModelEntry(m)) m,
     ]..sort((a, b) => a.path.toLowerCase().compareTo(b.path.toLowerCase()));
     final theme = Theme.of(context);
     return [

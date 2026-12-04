@@ -92,6 +92,21 @@ void main() {
     expect(find.text('STL'), findsOneWidget);
   });
 
+  testWidgets('scad card without thumbnail shows the code icon', (
+    tester,
+  ) async {
+    await _pump(
+      tester,
+      EntryCardFace(
+        kind: CardKind.file,
+        entry: _rec('box.scad', FileKind.scad),
+        title: const Text('box.scad'),
+        subtitle: '2.0 kB',
+      ),
+    );
+    expect(find.byIcon(Icons.code), findsOneWidget);
+  });
+
   testWidgets('project selection is distinct', (tester) async {
     Widget face(bool selected) => EntryCardFace(
       kind: CardKind.project,
