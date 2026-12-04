@@ -62,11 +62,29 @@ class _Found {
   String get name => p.basename(path);
 }
 
+const _scadLimit = 2;
+
+class _ScadJob {
+  _ScadJob(this.file, this.thumb, this.stamp);
+  final _Found file;
+  final String thumb;
+  final int stamp;
+}
+
 class _Extracted {
-  _Extracted({this.text = '', this.thumbPath, this.failed = false});
+  _Extracted({
+    this.text = '',
+    this.thumbPath,
+    this.failed = false,
+    this.pendingScad = false,
+  });
   final String text;
   final String? thumbPath;
   final bool failed;
+
+  /// The file needs a `.scad` render, which runs on the scad lane after this
+  /// batch is committed.
+  final bool pendingScad;
 }
 
 /// Keeps the [IndexDb] in sync with the collection under [root]. Never writes
@@ -101,6 +119,11 @@ class Indexer {
   /// Renders `.scad` files to STL for their thumbnails. Null, or not
   /// [ScadRenderService.available], leaves `.scad` files unrendered.
   final ScadRenderService? scad;
+
+  final _scadQueue = <String, _ScadJob>{};
+  final _scadRunning = <String, _ScadJob>{};
+  final _scadWaiters = <Completer<void>>[];
+  int _scadActive = 0;
 
   Map<String, bool> _overrides;
   Map<String, FolderRole>? _lastRoles;
@@ -209,6 +232,7 @@ class Indexer {
     final found = <_Found>[];
     final unreadable = <String>{};
     final Map<String, (int, int)> known;
+    final Map<String, FileKind> knownKinds;
     final Set<String> knownFolders;
     final isRefresh = folder != null;
 
@@ -219,6 +243,7 @@ class Indexer {
       await _walk(root, found, unreadable);
       if (_disposed) return const ScanStats();
       known = db.fingerprints();
+      knownKinds = db.kinds();
       knownFolders = {
         for (final e in db.descendants(root, kinds: {FileKind.folder})) e.path,
       };
@@ -232,6 +257,7 @@ class Indexer {
       if (direct == null) return const ScanStats(failed: 1);
       final kids = db.children(folder);
       known = {for (final c in kids) c.path: (c.size, c.mtimeMs)};
+      knownKinds = {for (final c in kids) c.path: c.kind};
       knownFolders = {
         for (final c in kids)
           if (c.kind == FileKind.folder) c.path,
@@ -298,7 +324,11 @@ class Indexer {
         if (fp == null) newDirs.add(f);
       } else if (fp == null) {
         changedFiles.add((f, true));
-      } else if (fp.$1 != f.size || fp.$2 != f.mtimeMs) {
+      } else if (fp.$1 != f.size ||
+          fp.$2 != f.mtimeMs ||
+          knownKinds[f.path] != kindForPath(f.path)) {
+        // A stored kind that no longer matches the extension (e.g. .scad
+        // files indexed as "other" by an older version) counts as changed.
         changedFiles.add((f, false));
       }
     }
@@ -374,6 +404,9 @@ class Indexer {
         _finish(false);
       });
       _changes.add(null);
+      for (var i = 0; i < batch.length; i++) {
+        if (results[i].pendingScad) _queueScad(batch[i].$1);
+      }
     }
 
     return ScanStats(
@@ -606,22 +639,13 @@ class Indexer {
             onExtract?.call(f.path, ExtractEvent.thumbnailCacheHit);
             return _Extracted(thumbPath: thumb);
           }
-          // The renderer keeps state and runs on this isolate; it limits
-          // itself to two concurrent renders. Only the STL parse and
-          // thumbnail render go to a worker isolate.
-          final result = await renderer.renderDefault(f.path);
-          switch (result) {
-            case ScadOk(:final stlPath):
-              onExtract?.call(f.path, ExtractEvent.parsed);
-              final r = await Isolate.run(
-                () => _extractFile(stlPath, FileKind.stl, thumb),
-              );
-              return _Extracted(thumbPath: r.wroteThumb ? thumb : null);
-            case ScadError():
-              return _Extracted(failed: true);
-            case ScadEmpty() || ScadCancelled() || ScadUnavailable():
-              return _Extracted();
-          }
+          // Not rendered here: a render can take minutes and must not hold
+          // the extract workers or the scan queue. The record keeps its
+          // current thumbnail until the scad lane replaces it.
+          return _Extracted(
+            thumbPath: db.get(f.path)?.thumbPath,
+            pendingScad: true,
+          );
         case FileKind.folder:
         case FileKind.other:
           return _Extracted();
@@ -631,6 +655,105 @@ class Indexer {
     }
   }
 
+  // -------------------------------------------------------------- scad lane
+
+  /// Completes when no `.scad` render is queued or running. Renders run
+  /// outside the scan queue, so [scan] and [refreshFolder] do not wait for
+  /// them; their results land as separate index changes.
+  Future<void> scadIdle() {
+    if (_scadIdleNow) return Future.value();
+    final c = Completer<void>();
+    _scadWaiters.add(c);
+    return c.future;
+  }
+
+  bool get _scadIdleNow => _scadQueue.isEmpty && _scadActive == 0;
+
+  void _queueScad(_Found f) {
+    final renderer = scad;
+    if (_disposed || renderer == null || !renderer.available) return;
+    final job = _ScadJob(f, _thumbFile(f), renderer.sidecarStamp(f.path));
+    if (_scadRunning[f.path]?.thumb == job.thumb) return; // already rendering
+    _scadQueue[f.path] = job; // a newer fingerprint supersedes a pending one
+    _pumpScad();
+  }
+
+  void _pumpScad() {
+    while (!_disposed && _scadActive < _scadLimit && _scadQueue.isNotEmpty) {
+      final path = _scadQueue.keys.first;
+      final job = _scadQueue.remove(path)!;
+      _scadRunning[path] = job;
+      _scadActive++;
+      _runScad(job).whenComplete(() {
+        if (identical(_scadRunning[path], job)) _scadRunning.remove(path);
+        _scadActive--;
+        _pumpScad();
+      });
+    }
+    if (_disposed) _scadQueue.clear();
+    if (_scadIdleNow) {
+      for (final c in _scadWaiters) {
+        if (!c.isCompleted) c.complete();
+      }
+      _scadWaiters.clear();
+    }
+  }
+
+  Future<void> _runScad(_ScadJob job) async {
+    final f = job.file;
+    try {
+      final result = await scad!.renderDefault(f.path);
+      if (_disposed) return;
+      String? thumb;
+      switch (result) {
+        case ScadOk(:final stlPath):
+          onExtract?.call(f.path, ExtractEvent.parsed);
+          final wrote = await _renderStlThumb(stlPath, job.thumb);
+          thumb = wrote ? job.thumb : null;
+        case ScadEmpty() || ScadError():
+          thumb = null; // no geometry: the file is not a model
+        case ScadCancelled() || ScadUnavailable():
+          return;
+      }
+      if (_disposed) return;
+      // Only commit while the record and sidecar are still what was rendered.
+      final cur = db.get(f.path);
+      if (cur == null ||
+          cur.size != f.size ||
+          cur.mtimeMs != f.mtimeMs ||
+          scad!.sidecarStamp(f.path) != job.stamp ||
+          cur.thumbPath == thumb) {
+        return;
+      }
+      db.transaction(() {
+        db.upsert(
+          EntryRecord(
+            path: cur.path,
+            parent: cur.parent,
+            name: cur.name,
+            kind: cur.kind,
+            size: cur.size,
+            mtimeMs: cur.mtimeMs,
+            text: cur.text,
+            thumbPath: thumb,
+          ),
+        );
+        _finish(false);
+      });
+      _changes.add(null);
+    } catch (_) {
+      // A failed render or thumbnail leaves the record as it is.
+    }
+  }
+
+  /// Static so the isolate closure captures nothing from the [Indexer].
+  static Future<bool> _renderStlThumb(String stlPath, String thumb) async {
+    final r = await Isolate.run(
+      () => _extractFile(stlPath, FileKind.stl, thumb),
+    );
+    return r.wroteThumb;
+  }
+
   static String _cap(String s) =>
       s.length > _textCapBytes ? s.substring(0, _textCapBytes) : s;
 
@@ -638,6 +761,11 @@ class Indexer {
   /// once their current await completes, so the db may be closed right after.
   void dispose() {
     _disposed = true;
+    _scadQueue.clear();
+    for (final c in _scadWaiters) {
+      if (!c.isCompleted) c.complete();
+    }
+    _scadWaiters.clear();
     _changes.close();
   }
 }

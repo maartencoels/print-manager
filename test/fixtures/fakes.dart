@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:print_browser/core/file_kind.dart';
@@ -85,6 +86,10 @@ EntryRecord rec(String path, FileKind kind, {String? thumb, int mtimeMs = 1}) {
 class FakeScadRenderer implements ScadRenderService {
   final results = <String, ScadResult>{};
   final calls = <String>[];
+
+  /// A path with a completer here does not finish rendering until the
+  /// completer does.
+  final holds = <String, Completer<void>>{};
   @override
   bool available = true;
 
@@ -94,6 +99,7 @@ class FakeScadRenderer implements ScadRenderService {
     Duration timeout = const Duration(seconds: 120),
   }) async {
     calls.add(scadPath);
+    await holds[scadPath]?.future;
     return results[scadPath] ?? ScadEmpty('');
   }
 

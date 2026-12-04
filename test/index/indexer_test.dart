@@ -7,6 +7,7 @@ import 'package:image/image.dart' as img;
 import 'package:print_browser/core/file_kind.dart';
 import 'package:print_browser/index/index_db.dart';
 import 'package:print_browser/index/indexer.dart';
+import 'package:print_browser/index/records.dart';
 import 'package:print_browser/library/project_detection.dart';
 import 'package:print_browser/scad/openscad_renderer.dart';
 
@@ -87,6 +88,7 @@ void main() {
         await setUpTree({'f/x.scad': 'cube(1);'});
         scad.results['$root/f/x.scad'] = ScadOk(stl.path);
         final stats = await indexer.scan();
+        await indexer.scadIdle();
         expect(stats.failed, 0);
         expect(File(thumbOf('$root/f/x.scad')).existsSync(), isTrue);
         expect(db.roleOf('$root/f'), FolderRole.project);
@@ -97,17 +99,84 @@ void main() {
       await setUpTree({'f/x.scad': 'module m(){}'});
       scad.results['$root/f/x.scad'] = ScadEmpty('log');
       final stats = await indexer.scan();
+      await indexer.scadIdle();
       expect(stats.failed, 0);
       expect(db.get('$root/f/x.scad')!.thumbPath, isNull);
       expect(db.roleOf('$root/f'), isNot(FolderRole.project));
     });
 
-    test('a render error has no thumbnail and counts as failed', () async {
-      await setUpTree({'f/x.scad': 'bad('});
-      scad.results['$root/f/x.scad'] = ScadError('log');
+    test(
+      'a render error leaves no thumbnail (scan has already returned)',
+      () async {
+        await setUpTree({'f/x.scad': 'bad('});
+        scad.results['$root/f/x.scad'] = ScadError('log');
+        await indexer.scan();
+        await indexer.scadIdle();
+        expect(db.get('$root/f/x.scad')!.thumbPath, isNull);
+        expect(db.roleOf('$root/f'), isNot(FolderRole.project));
+      },
+    );
+
+    test(
+      'a refresh of another folder completes while a render is blocked',
+      () async {
+        await setUpTree({'f/x.scad': 'cube(1);', 'g/a.txt': 'hi'});
+        final path = '$root/f/x.scad';
+        scad.results[path] = ScadOk(stl.path);
+        final hold = scad.holds[path] = Completer<void>();
+        await indexer.scan();
+        expect(scad.calls, [path]);
+        expect(db.get(path)!.thumbPath, isNull);
+
+        File('$root/g/b.txt').writeAsStringSync('new');
+        final stats = await indexer.refreshFolder('$root/g');
+        expect(stats.added, 1);
+        expect(db.get(path)!.thumbPath, isNull);
+
+        hold.complete();
+        await indexer.scadIdle();
+        expect(File(thumbOf(path)).existsSync(), isTrue);
+        expect(db.roleOf('$root/f'), FolderRole.project);
+      },
+    );
+
+    test('a render result for a changed file is discarded', () async {
+      await setUpTree({'f/x.scad': 'cube(1);'});
+      final path = '$root/f/x.scad';
+      scad.results[path] = ScadOk(stl.path);
+      final hold = scad.holds[path] = Completer<void>();
+      await indexer.scan();
+      File(path).writeAsStringSync('cube(22);');
+      bump(path);
+      scad.holds.remove(path);
+      await indexer.scan(); // supersedes the pending/running one
+      hold.complete();
+      await indexer.scadIdle();
+      expect(scad.calls, [path, path]);
+      expect(db.get(path)!.thumbPath, db.get(path)!.thumbPath);
+      expect(File(thumbOf(path)).existsSync(), isTrue);
+    });
+
+    test('files indexed as another kind are re-extracted as scad', () async {
+      await setUpTree({'f/x.scad': 'cube(1);'});
+      final path = '$root/f/x.scad';
+      scad.results[path] = ScadOk(stl.path);
+      final st = File(path).statSync();
+      db.upsert(
+        EntryRecord(
+          path: path,
+          parent: '$root/f',
+          name: 'x.scad',
+          kind: FileKind.other,
+          size: st.size,
+          mtimeMs: st.modified.millisecondsSinceEpoch,
+        ),
+      );
       final stats = await indexer.scan();
-      expect(stats.failed, 1);
-      expect(db.get('$root/f/x.scad')!.thumbPath, isNull);
+      await indexer.scadIdle();
+      expect(stats.updated, greaterThan(0));
+      expect(db.get(path)!.kind, FileKind.scad);
+      expect(db.get(path)!.thumbPath, isNotNull);
     });
 
     test('no renderer or an unavailable one never renders', () async {
@@ -115,6 +184,7 @@ void main() {
       scad.results['$root/f/x.scad'] = ScadOk(stl.path);
       scad.available = false;
       final stats = await indexer.scan();
+      await indexer.scadIdle();
       expect(stats.failed, 0);
       expect(scad.calls, isEmpty);
       expect(db.get('$root/f/x.scad')!.thumbPath, isNull);
@@ -136,6 +206,7 @@ void main() {
       final path = '$root/f/x.scad';
       scad.results[path] = ScadOk(stl.path);
       await indexer.scan();
+      await indexer.scadIdle();
       final first = thumbOf(path);
       expect(scad.calls, [path]);
 
@@ -143,6 +214,7 @@ void main() {
         ..writeAsStringSync('{"a":1}')
         ..setLastModifiedSync(DateTime.now().add(const Duration(minutes: 1)));
       await indexer.scan();
+      await indexer.scadIdle();
       expect(scad.calls, [path, path]);
       expect(thumbOf(path), isNot(first));
     });
@@ -152,9 +224,11 @@ void main() {
       final path = '$root/f/x.scad';
       scad.results[path] = ScadOk(stl.path);
       await indexer.scan();
+      await indexer.scadIdle();
       final first = thumbOf(path);
       File('$root/f/x.json').deleteSync();
       await indexer.scan();
+      await indexer.scadIdle();
       expect(scad.calls, [path, path]);
       expect(thumbOf(path), isNot(first));
     });
@@ -163,7 +237,9 @@ void main() {
       await setUpTree({'f/x.scad': 'cube(1);'});
       scad.results['$root/f/x.scad'] = ScadOk(stl.path);
       await indexer.scan();
+      await indexer.scadIdle();
       await indexer.scan();
+      await indexer.scadIdle();
       expect(scad.calls, hasLength(1));
     });
   });

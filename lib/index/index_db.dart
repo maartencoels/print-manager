@@ -206,6 +206,13 @@ class IndexDb {
       r['path'] as String: (r['size'] as int, r['mtime'] as int),
   };
 
+  /// Stored kind per path, to notice files whose kind classification changed
+  /// since they were indexed.
+  Map<String, FileKind> kinds() => {
+    for (final r in _db.select('SELECT path, kind FROM entries'))
+      r['path'] as String: _kindFrom(r['kind'] as int),
+  };
+
   List<EntryRecord> children(String folder) => [
     for (final r in _db.select('SELECT $_cols FROM entries WHERE parent = ?', [
       folder,
