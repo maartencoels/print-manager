@@ -1,8 +1,10 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:crypto/crypto.dart';
 import 'package:image/image.dart' as img;
 import 'package:print_browser/core/file_kind.dart';
 import 'package:print_browser/index/index_db.dart';
@@ -150,10 +152,19 @@ void main() {
       bump(path);
       scad.holds.remove(path);
       await indexer.scan(); // supersedes the pending/running one
+      // Let the new render commit first, then release the stale one.
+      while (db.get(path)!.thumbPath == null) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
       hold.complete();
       await indexer.scadIdle();
       expect(scad.calls, [path, path]);
-      expect(db.get(path)!.thumbPath, db.get(path)!.thumbPath);
+      // The thumbnail must be the key of the new fingerprint, not the stale one.
+      final rec = db.get(path)!;
+      final key = sha1
+          .convert(utf8.encode('x.scad|${rec.size}|${rec.mtimeMs}|0'))
+          .toString();
+      expect(thumbOf(path), endsWith('/$key.png'));
       expect(File(thumbOf(path)).existsSync(), isTrue);
     });
 
