@@ -84,29 +84,109 @@ f = 6;
     expect(ps.map((p) => p.group), ['', 'Size', 'Size', 'Other', 'Global']);
   });
 
-  test('stops at first module or function', () {
-    expect(parseScadParams('a = 1;\nmodule m() { }\nb = 2;').map((p) => p.name),
-        ['a']);
-    expect(
-        parseScadParams('a = 1;\nfunction f(x) = x;\nb = 2;')
-            .map((p) => p.name),
-        ['a']);
+  List<String> names(String src) =>
+      parseScadParams(src).map((p) => p.name).toList();
+
+  // Expected values below come from the bundled binary's
+  // `--export-format param` on the same snippets.
+  test('stops at the first statement with a brace block', () {
+    expect(names('a = 1;\nmodule m() { }\nb = 2;'), ['a']);
+    expect(names('a = 1;\nmodule m()\n{\n}\nb = 2;'), ['a']);
+    expect(names('a = 1;\nif (a) { q = 1; }\nz = 9;'), ['a']);
+    expect(names('a = 1;\n{ q = 1; }\nz = 9;'), ['a']);
+    expect(names('a = 1;\ncube(1) { sphere(1); }\nz = 9;'), ['a']);
   });
 
-  test('ignores assignments inside braces', () {
-    final ps = parseScadParams('''
-a = 1;
-if (a) {
-  b = 2;
-}
-c = 3;
-''');
-    expect(ps.map((p) => p.name), ['a', 'c']);
+  test(
+    'stop is line granular: earlier statements on that line are dropped',
+    () {
+      expect(names('a=1; if (a) { q = 1; } z = 9;'), isEmpty);
+      expect(names('a=1;\nb=2; module m(){}\nz = 9;'), ['a']);
+    },
+  );
+
+  test('statements without braces do not stop', () {
+    expect(names('a=1;\ncube(1);\nz = 9;'), ['a', 'z']);
+    expect(names('a=1;\nfunction f(x) = x;\nz = 9;'), ['a', 'z']);
+    expect(names('a=1;\nif (a) cube(1);\nz = 9;'), ['a', 'z']);
+    expect(names('a=1;\nfor (i=[0:1]) cube(1);\nz = 9;'), ['a', 'z']);
+    expect(names('a=1;\ninclude <x.scad>\nz = 9;'), ['a', 'z']);
+    expect(names('a=1;\nuse <x.scad>\nz = 9;'), ['a', 'z']);
+    expect(names('a=1;\nw = a*2;\nz = 9;'), ['a', 'z']);
+  });
+
+  test('several statements on one line', () {
+    expect(names('x = 7; y = 8;'), ['x', 'y']);
+    final ps = parseScadParams('// d1\na = 1; b = 2;\n// d2\nc = 3;');
+    expect(ps.map((p) => p.description), ['d1', 'd1', 'd2']);
+  });
+
+  test('annotation is ignored when the line has several statements', () {
+    final ps = parseScadParams('b = 2; c = 3; // [1:5]');
+    expect(ps.map((p) => p.widget), [ParamWidget.number, ParamWidget.number]);
+  });
+
+  test('multi-line assignment reads annotation from the name line', () {
+    final ps = parseScadParams('// desc\nn = 5 // [1:3]\n;\nm = 2;');
+    expect(ps.map((p) => p.name), ['n', 'm']);
+    expect(ps[0].widget, ParamWidget.slider);
+    expect(ps[0].description, 'desc');
+    expect(ps[0].min, 1);
+    expect(ps[0].max, 5);
+    expect(ps[0].defaultValue, 5);
+    expect(ps[1].widget, ParamWidget.number);
+    // Annotation on the line after the name is not used.
+    expect(one('s = \n"a"; // [a,b]').widget, ParamWidget.text);
+    expect(one('b = 5\n// [1:9]\n;').widget, ParamWidget.number);
+    final t = one('t = "x" // [x,y]\n;');
+    expect(t.widget, ParamWidget.dropdown);
+  });
+
+  test('multi-line vector default', () {
+    final ps = parseScadParams('colors = [\n  1, // one\n  2\n];\nk = 1;');
+    expect(ps.map((p) => p.name), ['colors', 'k']);
+    expect(ps[0].widget, ParamWidget.vector);
+    expect(ps[0].defaultValue, [1, 2]);
+  });
+
+  test('slider range widens to contain the default', () {
+    var p = one('n = 5; // [1:3]');
+    expect([p.min, p.max], [1, 5]);
+    p = one('m = 0; // [2:3]');
+    expect([p.min, p.max], [0, 3]);
+    p = one('l = 9; // [1:2:4]');
+    expect([p.min, p.step, p.max], [1, 2, 9]);
+    p = one('k = 1.5; // [1:2]');
+    expect([p.min, p.max], [1, 2]);
+  });
+
+  test('group header applies from the next line', () {
+    final ps = parseScadParams('/* [G] */ a = 1;\nb = 2; /* [H] */ c = 3;');
+    expect(ps.map((p) => p.group), ['', 'G', 'G']);
+  });
+
+  test('plain single-line block comment resets the group', () {
+    final ps = parseScadParams('/* [G] */\na=1;\n/* plain */\nb=2;\nc=3;');
+    expect(ps.map((p) => p.group), ['G', '', '']);
+  });
+
+  test('multi-line block comment never sets or resets a group', () {
+    final a = parseScadParams('/* [G] */\na=1;\n/* plain\nmore */\nb=2;');
+    expect(a.map((p) => p.group), ['G', 'G']);
+    final b = parseScadParams('a=1;\n/*\n[H]\n*/\nb=2;');
+    expect(b.map((p) => p.group), ['', '']);
+  });
+
+  test('last group header on a line wins', () {
+    final ps = parseScadParams('/* [H] */ /* [I] */\nb=2;');
+    expect(ps.single.group, 'I');
   });
 
   test('non-literals are excluded', () {
-    expect(parseScadParams('a = 1;\nw = a * 2;\nx = [a, 2];\ny = sin(3);'),
-        hasLength(1));
+    expect(
+      parseScadParams('a = 1;\nw = a * 2;\nx = [a, 2];\ny = sin(3);'),
+      hasLength(1),
+    );
   });
 
   test('quotes containing // and ;', () {
@@ -124,7 +204,7 @@ b = 2;
 /* [Size] */ c = 3;
 ''');
     expect(ps.map((p) => p.name), ['b', 'c']);
-    expect(ps.last.group, 'Size');
+    expect(ps.last.group, '');
   });
 
   test('plain trailing comment is not a widget', () {
