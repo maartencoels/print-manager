@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../scad/scad_customizer.dart';
@@ -133,6 +135,15 @@ class ScadCustomizeSection extends StatelessWidget {
 
 num? _parseNum(String s) => num.tryParse(s.trim());
 
+/// Digits after the decimal point in [x] as written (at most 10).
+int _decimals(num? x) {
+  if (x == null || x is int) return 0;
+  final s = x.toString();
+  if (s.contains('e')) return 10;
+  final dot = s.indexOf('.');
+  return dot < 0 ? 0 : math.min(s.length - dot - 1, 10);
+}
+
 class _ParamField extends StatelessWidget {
   const _ParamField({required this.customizer, required this.param});
 
@@ -172,10 +183,23 @@ class _ParamField extends StatelessWidget {
                     : null,
                 value: n.toDouble().clamp(lo, hi > lo ? hi : lo + 1),
                 onChanged: (v) {
-                  final snapped = step != null && step > 0
-                      ? lo + ((v - lo) / step).round() * step
-                      : v;
-                  set(whole ? snapped.round() : snapped);
+                  if (step == null || step <= 0) {
+                    set(whole ? v.round() : v);
+                    return;
+                  }
+                  final snapped = lo + ((v - lo) / step).round() * step;
+                  if (whole) {
+                    set(snapped.round());
+                    return;
+                  }
+                  // lo + k*step carries float noise (3.3000000000000003);
+                  // round to the decimals the annotation was written with.
+                  final places = [
+                    q.step,
+                    q.min,
+                    q.defaultValue as num,
+                  ].map(_decimals).reduce(math.max);
+                  set(double.parse(snapped.toStringAsFixed(places)));
                 },
               ),
             ),

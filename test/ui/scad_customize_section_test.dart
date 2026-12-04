@@ -79,6 +79,40 @@ void main() {
     expect(key('param-size-2'), findsOneWidget);
   });
 
+  testWidgets('a decimal step snaps to clean decimals', (t) async {
+    final decimal = await t.runAsync(() async {
+      final path = '${tmp.path}/dec.scad';
+      File(path).writeAsStringSync('w = 5; // [1:0.1:100]\nh = 2; // [0:5]\n');
+      final d = ScadCustomizer(
+        scadPath: path,
+        renderer: renderer,
+        copyInto: (f, d) async {},
+        refreshFolder: (_) {},
+      );
+      await d.load();
+      return d;
+    });
+    final d = decimal!;
+    addTearDown(d.dispose);
+    await t.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: ScadCustomizeSection(customizer: d),
+          ),
+        ),
+      ),
+    );
+    Slider slider(String name) => t.widget<Slider>(key('param-$name'));
+    slider('w').onChanged!(3.31);
+    expect(d.values['w'], 3.3);
+    slider('w').onChanged!(99.94);
+    expect(d.values['w'], 99.9);
+    slider('h').onChanged!(3.2);
+    expect(d.values['h'], 3);
+    expect(d.values['h'], isA<int>());
+  });
+
   testWidgets('slider edit then Generate renders the encoded value', (t) async {
     await pumpSection(t);
     await t.drag(find.byType(Slider), const Offset(60, 0));
