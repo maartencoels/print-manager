@@ -74,6 +74,7 @@ Future<void> main() async {
     fileOpsFor: (root) => FileOperations(root: root, trash: bridge.trash),
     readPasteboard: bridge.readPasteboardFiles,
     writePasteboard: bridge.copyToPasteboard,
+    scad: scad,
   );
   runApp(PrintBrowserApp(state: state, scad: scad));
   unawaited(state.start());

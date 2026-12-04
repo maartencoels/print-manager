@@ -12,6 +12,8 @@ import '../index/records.dart';
 import '../library/project_detection.dart';
 import '../organize/file_operations.dart';
 import '../organize/operation_queue.dart';
+import '../scad/openscad_renderer.dart';
+import '../scad/scad_customizer.dart';
 import 'settings.dart';
 
 part 'organize_actions.dart';
@@ -46,6 +48,7 @@ class AppState extends ChangeNotifier {
     OperationQueue? queue,
     this.readPasteboard,
     this.writePasteboard,
+    this.scad,
   }) : operations = queue ?? OperationQueue(),
        _ownsQueue = queue == null;
 
@@ -61,6 +64,41 @@ class AppState extends ChangeNotifier {
   final bool _ownsQueue;
   final Future<List<String>> Function()? readPasteboard;
   final Future<void> Function(List<String>)? writePasteboard;
+
+  /// The OpenSCAD renderer, if any.
+  final ScadRenderService? scad;
+
+  final Map<String, ScadCustomizer> _customizers = {};
+
+  /// The Customize controller for [scadPath], created on first use and kept
+  /// until the root changes.
+  ScadCustomizer customizerFor(String scadPath) {
+    final renderer = scad;
+    if (renderer == null) throw StateError('No OpenSCAD renderer');
+    return _customizers.putIfAbsent(
+      scadPath,
+      () => ScadCustomizer(
+        scadPath: scadPath,
+        renderer: renderer,
+        copyInto: (f, d) => moveOrCopy([f], d, copy: true),
+        refreshFolder: refreshFolderIndex,
+      ),
+    );
+  }
+
+  void _disposeCustomizers() {
+    for (final c in _customizers.values) {
+      c.dispose();
+    }
+    _customizers.clear();
+  }
+
+  /// Re-indexes [folder] in the background.
+  void refreshFolderIndex(String folder) {
+    final i = _indexer;
+    if (i == null) return;
+    unawaited(i.refreshFolder(folder).then((_) {}, onError: _fail));
+  }
 
   /// Asks the user about name clashes (set by the UI). Without one, clashes
   /// keep both items.
@@ -180,6 +218,7 @@ class AppState extends ChangeNotifier {
   }
 
   void _release() {
+    _disposeCustomizers();
     _sub?.cancel();
     _sub = null;
     try {
@@ -613,6 +652,7 @@ class AppState extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _disposeCustomizers();
     _sub?.cancel();
     _indexer?.dispose();
     _db?.close();

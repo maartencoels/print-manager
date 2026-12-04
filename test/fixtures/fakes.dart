@@ -110,7 +110,26 @@ class FakeScadRenderer implements ScadRenderService {
     String scadPath,
     Map<String, String> values, {
     RenderCancel? cancel,
-  }) => throw UnimplementedError();
+  }) async {
+    valueCalls.add((path: scadPath, values: values, cancel: cancel));
+    final hold = valueHolds.isEmpty ? null : valueHolds.removeAt(0);
+    if (hold != null) {
+      await Future.any([hold.future, ?cancel?.whenCancelled]);
+      if (cancel?.isCancelled ?? false) return ScadCancelled();
+    }
+    return valueResult ?? ScadOk('$scadPath.generated.stl');
+  }
+
+  /// Every [renderValues] call, in order.
+  final valueCalls =
+      <({String path, Map<String, String> values, RenderCancel? cancel})>[];
+
+  /// What [renderValues] returns (default: [ScadOk] for a made-up path).
+  ScadResult? valueResult;
+
+  /// Each [renderValues] call takes the next completer here (if any) and does
+  /// not finish until it completes or the call is cancelled.
+  final valueHolds = <Completer<void>>[];
 
   @override
   int sidecarStamp(String scadPath) {
