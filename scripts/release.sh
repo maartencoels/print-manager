@@ -25,6 +25,10 @@ if [[ "${1:-}" == "--bump-only" ]]; then
   exit 0
 fi
 
+# Refresh the bundled OpenSCAD first: a failure with no cached copy aborts
+# before a build number is used.
+scripts/fetch-deps.sh
+
 bump_build pubspec.yaml
 
 flutter build macos --release

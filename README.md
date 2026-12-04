@@ -19,10 +19,13 @@ after changing files outside the app.
 
 - macOS with Xcode (`xcode-select` pointing at Xcode.app)
 - Flutter (Dart SDK ^3.14)
+- No OpenSCAD install needed: `scripts/fetch-deps.sh` downloads a snapshot
+  into `vendor/openscad/` (gitignored) and the build embeds it in the app
 
 ## Develop
 
 ```sh
+scripts/fetch-deps.sh  # once: fetch the OpenSCAD snapshot (release.sh refreshes it)
 flutter run -d macos   # debug build with hot reload
 flutter test           # run the tests
 flutter analyze        # lint
