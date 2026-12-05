@@ -589,7 +589,9 @@ class Indexer {
     // rendered again.
     final isScad = kindForPath(f.path) == FileKind.scad && scad != null;
     final id = isScad ? f.path : f.name;
-    final stamp = isScad ? '|${scad!.sidecarStamp(f.path, remembered: db.scadSet(f.path))}' : '';
+    final stamp = isScad
+        ? '|${scad!.sidecarStamp(f.path, remembered: db.scadSet(f.path))}'
+        : '';
     final key = sha1
         .convert(utf8.encode('$id|${f.size}|${f.mtimeMs}$stamp'))
         .toString();
@@ -758,6 +760,8 @@ class Indexer {
           cur.size != f.size ||
           cur.mtimeMs != f.mtimeMs ||
           scad!.sidecarStamp(f.path, remembered: job.remembered) != job.stamp ||
+          // A newer pick supersedes this render even if it is still running.
+          db.scadSet(f.path) != job.remembered ||
           cur.thumbPath == thumb) {
         return;
       }

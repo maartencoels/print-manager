@@ -363,6 +363,39 @@ void main() {
       },
     );
 
+    test('a slow render of an older remembered set never commits over a newer '
+        'one', () async {
+      await setUpTree({'f/x.scad': 'cube(1);'});
+      final path = '$root/f/x.scad';
+      ParamSets()
+        ..put('B', {'w': '2'})
+        ..put('C', {'w': '3'})
+        ..write(sidecarPathFor(path));
+      scad.results[path] = ScadOk(stl.path);
+      await indexer.scan();
+      await indexer.scadIdle();
+
+      final hold = scad.holds[path] = Completer<void>();
+      db.setScadSet(path, 'C');
+      indexer.requeueScad(path);
+      await Future<void>.delayed(Duration.zero);
+      scad.holds.remove(path); // C is in flight; B renders freely
+      db.setScadSet(path, 'B');
+      indexer.requeueScad(path);
+      for (var i = 0; i < 20; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      final thumbB = thumbOf(path);
+      expect(
+        scad.calls.map((c) => c.remembered),
+        containsAllInOrder(['C', 'B']),
+      );
+
+      hold.complete();
+      await indexer.scadIdle();
+      expect(thumbOf(path), thumbB);
+    });
+
     test('an unchanged second scan makes no render call', () async {
       await setUpTree({'f/x.scad': 'cube(1);'});
       scad.results['$root/f/x.scad'] = ScadOk(stl.path);

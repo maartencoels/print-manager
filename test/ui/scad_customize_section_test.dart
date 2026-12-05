@@ -283,6 +283,25 @@ void main() {
     expect(c.selectedSet, 'Z');
   });
 
+  testWidgets('a failed action shows the message without the exception type', (
+    t,
+  ) async {
+    writeSets(twoSets);
+    await t.runAsync(c.load);
+    await pumpSection(t);
+    await t.tap(key('customize-set-menu'));
+    await t.pumpAndSettle();
+    await t.tap(key('customize-rename'));
+    await t.pumpAndSettle();
+    await t.enterText(key('set-name-field'), 'Z');
+    await t.pump();
+    writeSets('{"parameterSets": {}}'); // A vanishes behind the dialog
+    await t.tap(key('set-name-ok'));
+    await t.pumpAndSettle();
+    expect(find.text('The set "A" no longer exists'), findsOneWidget);
+    expect(find.textContaining('Bad state'), findsNothing);
+  });
+
   testWidgets('delete confirms and falls back', (t) async {
     writeSets(twoSets);
     await t.runAsync(c.load);

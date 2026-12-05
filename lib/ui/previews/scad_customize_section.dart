@@ -328,7 +328,15 @@ class ScadCustomizeSection extends StatelessWidget {
     } catch (e) {
       messenger
         ?..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text('$e')));
+        ..showSnackBar(
+          SnackBar(
+            content: Text(switch (e) {
+              ArgumentError(:final message) => '$message',
+              StateError(:final message) => message,
+              _ => '$e',
+            }),
+          ),
+        );
     }
   }
 }
