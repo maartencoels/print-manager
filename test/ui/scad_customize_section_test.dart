@@ -371,4 +371,41 @@ void main() {
     expect(c.values['width'], 20);
     expect(t.widget<Slider>(find.byType(Slider)).value, 20);
   });
+
+  testWidgets('fields in a group are left-aligned like ungrouped ones', (
+    t,
+  ) async {
+    await pumpSection(t);
+    // Narrow fields (number box, dropdown) start at the tile's left edge.
+    final tileLeft = t.getTopLeft(find.byType(ExpansionTile)).dx;
+    expect(t.getTopLeft(key('param-count')).dx, tileLeft);
+    expect(t.getTopLeft(find.byType(DropdownButton<Object>)).dx, tileLeft);
+  });
+
+  testWidgets('collapsing a group, then reopening the form, does not crash', (
+    t,
+  ) async {
+    await pumpSection(t);
+    await t.tap(find.text('Size'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Size'));
+    await t.pumpAndSettle();
+    // The pane drops the form when another file is shown, then rebuilds it.
+    await t.pumpWidget(const MaterialApp(home: Scaffold()));
+    await pumpSection(t);
+    expect(t.takeException(), isNull);
+    expect(key('param-count'), findsOneWidget);
+  });
+
+  testWidgets('a collapsed group stays collapsed when the form reopens', (
+    t,
+  ) async {
+    await pumpSection(t);
+    await t.tap(find.text('Size'));
+    await t.pumpAndSettle();
+    expect(key('param-count'), findsNothing);
+    await t.pumpWidget(const MaterialApp(home: Scaffold()));
+    await pumpSection(t);
+    expect(key('param-count'), findsNothing);
+  });
 }

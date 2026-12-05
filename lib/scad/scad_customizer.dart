@@ -54,6 +54,10 @@ class ScadCustomizer extends ChangeNotifier {
   int _exportCounter = 0;
   bool _disposed = false;
 
+  /// Parameter groups the user collapsed in the form; kept here (one
+  /// customizer per file, cached) so they stay collapsed when it reopens.
+  final Set<String> collapsedGroups = {};
+
   List<ScadParam> get params => _params;
   Map<String, Object> get values => Map.unmodifiable(_values);
   String? get sidecarError => _sidecarError;

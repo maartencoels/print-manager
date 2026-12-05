@@ -42,9 +42,16 @@ class ScadCustomizeSection extends StatelessWidget {
             for (final q in g.value) _ParamField(customizer: c, param: q)
           else
             ExpansionTile(
-              key: PageStorageKey('group:${g.key}'),
-              initiallyExpanded: true,
+              // Not a PageStorageKey: the fields' Scrollables would share its
+              // storage slot and read the tile's bool as their scroll offset.
+              key: ValueKey('group:${g.key}'),
+              initiallyExpanded: !c.collapsedGroups.contains(g.key),
+              onExpansionChanged: (open) => open
+                  ? c.collapsedGroups.remove(g.key)
+                  : c.collapsedGroups.add(g.key),
               tilePadding: EdgeInsets.zero,
+              expandedAlignment: Alignment.centerLeft,
+              expandedCrossAxisAlignment: CrossAxisAlignment.start,
               title: Text(g.key),
               children: [
                 for (final q in g.value) _ParamField(customizer: c, param: q),
