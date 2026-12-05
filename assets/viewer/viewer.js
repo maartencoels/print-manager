@@ -31,7 +31,12 @@ async function main() {
   const name = (target.searchParams.get('path') || target.pathname).toLowerCase();
 
   const res = await fetch(fileUrl);
-  if (!res.ok) throw new Error('Could not load file (HTTP ' + res.status + ')');
+  if (!res.ok) {
+    // The server explains some failures (e.g. OpenSCAD missing) in plain text.
+    const type = res.headers.get('content-type') || '';
+    const reason = type.startsWith('text/plain') ? (await res.text()).trim() : '';
+    throw new Error(reason || 'Could not load file (HTTP ' + res.status + ')');
+  }
   const buffer = await res.arrayBuffer();
 
   let object;

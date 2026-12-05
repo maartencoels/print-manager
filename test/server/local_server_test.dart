@@ -229,6 +229,27 @@ void main() {
       expect(status, 422);
     });
 
+    test('503 with the reason when OpenSCAD is missing', () async {
+      final missing = await LocalServer.start(
+        root: root,
+        loadAsset: loadAsset,
+        scadMesh: (path) async {
+          scadCalls.add(path);
+          return scadResult;
+        },
+        scadUnavailable: 'OpenSCAD is missing',
+      );
+      addTearDown(missing.close);
+      final url = missing
+          .viewerUri('$root/sub/a.scad')
+          .queryParameters['file']!;
+      final (status, type, body) = await get(Uri.parse(url));
+      expect(status, 503);
+      expect(type, startsWith('text/plain'));
+      expect(utf8.decode(body), 'OpenSCAD is missing');
+      expect(scadCalls, isEmpty);
+    });
+
     test('403 without rendering for a scad outside the root', () async {
       final (status, _, _) = await get(scadUri('${tmp.path}/out.scad'));
       expect(status, 403);

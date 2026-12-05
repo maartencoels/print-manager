@@ -136,6 +136,9 @@ class _PrintBrowserAppState extends State<PrintBrowserApp> {
             ScadOk(:final stlPath) => stlPath,
             _ => null,
           },
+          scadUnavailable: widget.scad.available
+              ? null
+              : openScadMissingMessage,
         )
         .then((s) {
           if (_disposed || gen != _generation) {

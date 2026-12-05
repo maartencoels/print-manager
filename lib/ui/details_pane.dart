@@ -194,15 +194,17 @@ class _DetailsPaneState extends State<DetailsPane> {
     final renderer = state.scad;
     final available = renderer != null && renderer.available;
     if (!isModelEntry(e)) {
-      return SizedBox(
+      return ConstrainedBox(
         key: const ValueKey('scad-source'),
-        height: 120,
+        constraints: const BoxConstraints(minHeight: 120),
         child: Column(
+          mainAxisSize: MainAxisSize.min,
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             const Icon(Icons.code, size: 64),
             Text(
-              available ? 'OpenSCAD source' : 'OpenSCAD renderer unavailable',
+              available ? 'OpenSCAD source' : openScadMissingMessage,
+              textAlign: TextAlign.center,
             ),
           ],
         ),

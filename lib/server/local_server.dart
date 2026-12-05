@@ -18,6 +18,7 @@ class LocalServer {
     this._root,
     this._loadAsset,
     this._scadMesh,
+    this._scadUnavailable,
   ) {
     _server.listen(_handle);
   }
@@ -26,6 +27,7 @@ class LocalServer {
     required String root,
     required Future<Uint8List> Function(String assetPath) loadAsset,
     Future<String?> Function(String scadPath)? scadMesh,
+    String? scadUnavailable,
   }) async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     final rnd = Random.secure();
@@ -33,7 +35,14 @@ class LocalServer {
       16,
       (_) => rnd.nextInt(256).toRadixString(16).padLeft(2, '0'),
     ).join();
-    return LocalServer._(server, token, _canonical(root), loadAsset, scadMesh);
+    return LocalServer._(
+      server,
+      token,
+      _canonical(root),
+      loadAsset,
+      scadMesh,
+      scadUnavailable,
+    );
   }
 
   final HttpServer _server;
@@ -41,6 +50,10 @@ class LocalServer {
   final String _root;
   final Future<Uint8List> Function(String) _loadAsset;
   final Future<String?> Function(String)? _scadMesh;
+
+  /// When set, scad requests fail with 503 and this text, which the viewer
+  /// shows instead of a status code.
+  final String? _scadUnavailable;
 
   /// Absolute, canonical paths of generated files the viewer may fetch from
   /// outside the root.
@@ -256,6 +269,14 @@ class LocalServer {
   Future<void> _serveScad(HttpRequest req, String? path) async {
     final resolved = await _checkedFile(req, path);
     if (resolved == null) return;
+    final unavailable = _scadUnavailable;
+    if (unavailable != null) {
+      return await _fail(
+        req,
+        HttpStatus.serviceUnavailable,
+        message: unavailable,
+      );
+    }
     final render = _scadMesh;
     final stlPath = render == null ? null : await render(resolved);
     if (stlPath == null || !File(stlPath).existsSync()) {
@@ -287,8 +308,13 @@ class LocalServer {
     await req.response.close();
   }
 
-  Future<void> _fail(HttpRequest req, int status) async {
+  Future<void> _fail(HttpRequest req, int status, {String? message}) async {
     req.response.statusCode = status;
+    if (message != null) {
+      req.response
+        ..headers.contentType = ContentType.text
+        ..write(message);
+    }
     await req.response.close();
   }
 

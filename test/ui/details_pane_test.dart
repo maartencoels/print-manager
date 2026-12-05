@@ -463,7 +463,7 @@ void main() {
       await t.runAsync(() => state.chooseRoot(root));
       await addScad('p.scad');
       await pumpPane(t, 'p.scad');
-      expect(find.text('OpenSCAD renderer unavailable'), findsOneWidget);
+      expect(find.text(openScadMissingMessage), findsOneWidget);
       expect(generate, findsNothing);
       expect(r.calls, isEmpty);
     });

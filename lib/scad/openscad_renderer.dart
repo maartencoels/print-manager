@@ -38,6 +38,13 @@ class ScadCancelled extends ScadResult {}
 
 class ScadUnavailable extends ScadResult {}
 
+/// Shown wherever a scad cannot render because the app has no OpenSCAD.
+/// Release builds always bundle it (scripts/release.sh fetches it first), so
+/// this is a development-build message.
+const openScadMissingMessage =
+    'OpenSCAD is missing from this build. Download it with '
+    'scripts/fetch-deps.sh, then rebuild the app.';
+
 class RenderCancel {
   final _completer = Completer<void>();
   void cancel() {
