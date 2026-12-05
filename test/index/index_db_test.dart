@@ -101,6 +101,16 @@ void main() {
     expect(db.search('c'), isEmpty);
   });
 
+  test('scad_sets round trip, null clears, deleteTree removes subtree', () {
+    db.setScadSet('/r/a.scad', 'Wide');
+    expect(db.scadSet('/r/a.scad'), 'Wide');
+    db.setScadSet('/r/a.scad', null);
+    expect(db.scadSet('/r/a.scad'), isNull);
+    db.setScadSet('/r/d/x.scad', 'A');
+    db.deleteTree('/r/d');
+    expect(db.scadSet('/r/d/x.scad'), isNull);
+  });
+
   test('search by name', () {
     db.upsert(rec('/r/Benchy & Bed Leveling/3DBenchy.stl', FileKind.stl));
     final hits = db.search('benchy');

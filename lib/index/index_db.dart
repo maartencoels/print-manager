@@ -56,6 +56,8 @@ class IndexDb {
       CREATE TABLE IF NOT EXISTS folder_info(
         path TEXT PRIMARY KEY, mosaic TEXT NOT NULL,
         newest INTEGER NOT NULL, projects INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS scad_sets(
+        path TEXT PRIMARY KEY, set_name TEXT NOT NULL);
       CREATE VIRTUAL TABLE IF NOT EXISTS entries_fts USING fts5(
         name, segments, body, tokenize='unicode61 remove_diacritics 2');
     ''');
@@ -171,8 +173,30 @@ class IndexDb {
       );
       _db.execute('DELETE FROM entries WHERE $where', [path]);
       _db.execute('DELETE FROM folder_info WHERE $where', [path]);
+      _db.execute('DELETE FROM scad_sets WHERE $where', [path]);
       _folderInfos.removeWhere((p, _) => p == path || p.startsWith('$path/'));
     });
+  }
+
+  /// The parameter set last selected for the `.scad` at [path], if any.
+  String? scadSet(String path) {
+    final rows = _db.select(
+      'SELECT set_name FROM scad_sets WHERE path = ?',
+      [path],
+    );
+    return rows.isEmpty ? null : rows.first['set_name'] as String;
+  }
+
+  /// Remembers [name] as [path]'s selected set; null forgets it.
+  void setScadSet(String path, String? name) {
+    if (name == null) {
+      _db.execute('DELETE FROM scad_sets WHERE path = ?', [path]);
+    } else {
+      _db.execute(
+        'INSERT OR REPLACE INTO scad_sets(path, set_name) VALUES(?, ?)',
+        [path, name],
+      );
+    }
   }
 
   EntryRecord _record(Row r, {String text = ''}) => EntryRecord(

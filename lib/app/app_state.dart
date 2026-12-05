@@ -104,6 +104,16 @@ class AppState extends ChangeNotifier {
   /// [Indexer.requeueScad]).
   void requeueScad(String scadPath) => _indexer?.requeueScad(scadPath);
 
+  /// The parameter set last selected for [scadPath], if any.
+  String? rememberedScadSet(String scadPath) => _db?.scadSet(scadPath);
+
+  /// Remembers [name] as [scadPath]'s selected set (null forgets it) and
+  /// renders its thumbnail again.
+  void rememberScadSet(String scadPath, String? name) {
+    _db?.setScadSet(scadPath, name);
+    requeueScad(scadPath);
+  }
+
   /// Asks the user about name clashes (set by the UI). Without one, clashes
   /// keep both items.
   ClashResolver? clashResolver;
