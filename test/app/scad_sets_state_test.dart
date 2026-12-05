@@ -51,12 +51,13 @@ void main() {
 
   test('rememberScadSet stores and requeues', () async {
     final scad = '$r/box/box.scad';
-    final before = renderer.calls.where((c) => c == scad).length;
+    final before = renderer.calls.where((c) => c.path == scad).length;
     state.rememberScadSet(scad, 'B');
     await indexer.scadIdle();
     expect(state.rememberedScadSet(scad), 'B');
-    expect(renderer.calls.where((c) => c == scad).length, before + 1);
+    expect(renderer.calls.where((c) => c.path == scad).length, before + 1);
     state.rememberScadSet(scad, null);
+    await indexer.scadIdle();
     expect(state.rememberedScadSet(scad), isNull);
   });
 }

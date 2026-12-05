@@ -51,10 +51,11 @@ class RenderCancel {
 abstract interface class ScadRenderService {
   bool get available;
 
-  /// Renders with the sidecar's "Default" set if present, else file values.
-  /// Cached.
+  /// Renders with the effective set (the [remembered] one if the sidecar has
+  /// it, else the first), or file values if there is none. Cached.
   Future<ScadResult> renderDefault(
     String scadPath, {
+    String? remembered,
     Duration timeout = const Duration(seconds: 120),
   });
 
@@ -67,7 +68,7 @@ abstract interface class ScadRenderService {
   });
 
   /// Cache key part for a scad's sidecar; see [sets.sidecarStamp].
-  int sidecarStamp(String scadPath);
+  int sidecarStamp(String scadPath, {String? remembered});
 }
 
 /// Env PRINT_MANAGER_OPENSCAD, else the copy bundled in the app's Resources.
@@ -165,7 +166,8 @@ class OpenScadRenderer implements ScadRenderService {
   bool get available => _exe != null;
 
   @override
-  int sidecarStamp(String scadPath) => sets.sidecarStamp(scadPath);
+  int sidecarStamp(String scadPath, {String? remembered}) =>
+      sets.sidecarStamp(scadPath, remembered: remembered);
 
   Future<void> _acquire() async {
     if (_activeDefault < _maxDefaultJobs) {
@@ -188,6 +190,7 @@ class OpenScadRenderer implements ScadRenderService {
   @override
   Future<ScadResult> renderDefault(
     String scadPath, {
+    String? remembered,
     Duration timeout = const Duration(seconds: 120),
   }) async {
     if (_exe == null) return ScadUnavailable();
@@ -199,14 +202,14 @@ class OpenScadRenderer implements ScadRenderService {
         .convert(
           utf8.encode(
             '$scadPath|${stat.size}|${stat.modified.millisecondsSinceEpoch}'
-            '|${sidecarStamp(scadPath)}',
+            '|${sidecarStamp(scadPath, remembered: remembered)}',
           ),
         )
         .toString();
     final out = p.join(_cacheDir, 'default', '$key.stl');
     if (_isValidStl(out)) return ScadOk(out);
     // Duplicate requests for the same key share one render.
-    return _inFlight[key] ??= _renderDefaultUncached(scadPath, out, timeout)
+    return _inFlight[key] ??= _renderDefaultUncached(scadPath, out, timeout, remembered)
         .whenComplete(() {
           // Block body: returning the removed future would make it await itself.
           _inFlight.remove(key);
@@ -217,24 +220,25 @@ class OpenScadRenderer implements ScadRenderService {
     String scadPath,
     String out,
     Duration timeout,
+    String? remembered,
   ) async {
     await _acquire();
     try {
       if (_isValidStl(out)) return ScadOk(out);
       final sidecar = sidecarPathFor(scadPath);
-      var useSet = false;
+      String? name;
       try {
-        useSet = ParamSets.read(sidecar)?.set(defaultSetName) != null;
+        name = effectiveSetName(ParamSets.read(sidecar), remembered);
       } on FormatException {
-        useSet = false; // unparsable sidecar: render with file values
+        name = null; // unparsable sidecar: render with file values
       } on FileSystemException {
-        useSet = false;
+        name = null;
       }
       return await _run(
         scadPath,
         out,
-        paramFile: useSet ? sidecar : null,
-        setName: defaultSetName,
+        paramFile: name != null ? sidecar : null,
+        setName: name ?? '',
         timeout: timeout,
       );
     } finally {

@@ -90,7 +90,7 @@ EntryRecord rec(String path, FileKind kind, {String? thumb, int mtimeMs = 1}) {
 /// without an entry renders as [ScadEmpty].
 class FakeScadRenderer implements ScadRenderService {
   final results = <String, ScadResult>{};
-  final calls = <String>[];
+  final calls = <({String path, String? remembered})>[];
 
   /// A path with a completer here does not finish rendering until the
   /// completer does.
@@ -101,9 +101,10 @@ class FakeScadRenderer implements ScadRenderService {
   @override
   Future<ScadResult> renderDefault(
     String scadPath, {
+    String? remembered,
     Duration timeout = const Duration(seconds: 120),
   }) async {
-    calls.add(scadPath);
+    calls.add((path: scadPath, remembered: remembered));
     await holds[scadPath]?.future;
     return results[scadPath] ?? ScadEmpty('');
   }
@@ -135,5 +136,6 @@ class FakeScadRenderer implements ScadRenderService {
   final valueHolds = <Completer<void>>[];
 
   @override
-  int sidecarStamp(String scadPath) => sets.sidecarStamp(scadPath);
+  int sidecarStamp(String scadPath, {String? remembered}) =>
+      sets.sidecarStamp(scadPath, remembered: remembered);
 }

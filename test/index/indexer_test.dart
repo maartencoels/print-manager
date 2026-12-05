@@ -12,6 +12,7 @@ import 'package:print_browser/index/indexer.dart';
 import 'package:print_browser/index/records.dart';
 import 'package:print_browser/library/project_detection.dart';
 import 'package:print_browser/scad/openscad_renderer.dart';
+import 'package:print_browser/scad/param_sets.dart';
 
 import '../fixtures/fakes.dart';
 import '../fixtures/fixtures.dart';
@@ -127,7 +128,7 @@ void main() {
         scad.results[path] = ScadOk(stl.path);
         final hold = scad.holds[path] = Completer<void>();
         await indexer.scan();
-        expect(scad.calls, [path]);
+        expect(scad.calls.map((c) => c.path), [path]);
         expect(db.get(path)!.thumbPath, isNull);
 
         File('$root/g/b.txt').writeAsStringSync('new');
@@ -158,7 +159,7 @@ void main() {
       }
       hold.complete();
       await indexer.scadIdle();
-      expect(scad.calls, [path, path]);
+      expect(scad.calls.map((c) => c.path), [path, path]);
       // The thumbnail must be the key of the new fingerprint, not the stale one.
       final rec = db.get(path)!;
       final key = sha1
@@ -227,7 +228,7 @@ void main() {
       await indexer.scan();
       await indexer.scadIdle();
       final first = thumbOf(path);
-      expect(scad.calls, [path]);
+      expect(scad.calls.map((c) => c.path), [path]);
 
       File('$root/f/x.json')
         ..writeAsStringSync(
@@ -238,7 +239,7 @@ void main() {
         ..setLastModifiedSync(DateTime.now().add(const Duration(minutes: 1)));
       await indexer.scan();
       await indexer.scadIdle();
-      expect(scad.calls, [path, path]);
+      expect(scad.calls.map((c) => c.path), [path, path]);
       expect(thumbOf(path), isNot(first));
     });
 
@@ -263,7 +264,7 @@ void main() {
         ..setLastModifiedSync(DateTime.now().add(const Duration(minutes: 1)));
       await indexer.scan();
       await indexer.scadIdle();
-      expect(scad.calls, [path]);
+      expect(scad.calls.map((c) => c.path), [path]);
       expect(thumbOf(path), first);
     });
 
@@ -296,7 +297,7 @@ void main() {
       scad.available = true;
       await indexer.scan();
       await indexer.scadIdle();
-      expect(scad.calls, [path]);
+      expect(scad.calls.map((c) => c.path), [path]);
       expect(File(thumbOf(path)).existsSync(), isTrue);
     });
 
@@ -311,7 +312,7 @@ void main() {
       scad.results[path] = ScadOk(stl.path);
       indexer.requeueScad(path);
       await indexer.scadIdle();
-      expect(scad.calls, [path, path]);
+      expect(scad.calls.map((c) => c.path), [path, path]);
       expect(File(thumbOf(path)).existsSync(), isTrue);
       expect(db.roleOf('$root/f'), FolderRole.project);
 
@@ -335,9 +336,32 @@ void main() {
       File('$root/f/x.json').deleteSync();
       await indexer.scan();
       await indexer.scadIdle();
-      expect(scad.calls, [path, path]);
+      expect(scad.calls.map((c) => c.path), [path, path]);
       expect(thumbOf(path), isNot(first));
     });
+
+    test(
+      'scad thumbnail uses the remembered set and re-renders when it changes',
+      () async {
+        await setUpTree({'f/x.scad': 'cube(1);'});
+        final path = '$root/f/x.scad';
+        ParamSets()
+          ..put('A', {'w': '1'})
+          ..put('B', {'w': '2'})
+          ..write(sidecarPathFor(path));
+        scad.results[path] = ScadOk(stl.path);
+        await indexer.scan();
+        await indexer.scadIdle();
+        expect(scad.calls.last, (path: path, remembered: null));
+        final thumbA = thumbOf(path);
+
+        db.setScadSet(path, 'B');
+        indexer.requeueScad(path);
+        await indexer.scadIdle();
+        expect(scad.calls.last, (path: path, remembered: 'B'));
+        expect(thumbOf(path), isNot(thumbA));
+      },
+    );
 
     test('an unchanged second scan makes no render call', () async {
       await setUpTree({'f/x.scad': 'cube(1);'});

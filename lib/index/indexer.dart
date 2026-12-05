@@ -65,10 +65,11 @@ class _Found {
 const _scadLimit = 2;
 
 class _ScadJob {
-  _ScadJob(this.file, this.thumb, this.stamp);
+  _ScadJob(this.file, this.thumb, this.stamp, this.remembered);
   final _Found file;
   final String thumb;
   final int stamp;
+  final String? remembered;
 }
 
 class _Extracted {
@@ -588,7 +589,7 @@ class Indexer {
     // rendered again.
     final isScad = kindForPath(f.path) == FileKind.scad && scad != null;
     final id = isScad ? f.path : f.name;
-    final stamp = isScad ? '|${scad!.sidecarStamp(f.path)}' : '';
+    final stamp = isScad ? '|${scad!.sidecarStamp(f.path, remembered: db.scadSet(f.path))}' : '';
     final key = sha1
         .convert(utf8.encode('$id|${f.size}|${f.mtimeMs}$stamp'))
         .toString();
@@ -698,7 +699,13 @@ class Indexer {
   void _queueScad(_Found f) {
     final renderer = scad;
     if (_disposed || renderer == null || !renderer.available) return;
-    final job = _ScadJob(f, _thumbFile(f), renderer.sidecarStamp(f.path));
+    final remembered = db.scadSet(f.path);
+    final job = _ScadJob(
+      f,
+      _thumbFile(f),
+      renderer.sidecarStamp(f.path, remembered: remembered),
+      remembered,
+    );
     if (_scadRunning[f.path]?.thumb == job.thumb) return; // already rendering
     _scadQueue[f.path] = job; // a newer fingerprint supersedes a pending one
     _pumpScad();
@@ -728,7 +735,10 @@ class Indexer {
   Future<void> _runScad(_ScadJob job) async {
     final f = job.file;
     try {
-      final result = await scad!.renderDefault(f.path);
+      final result = await scad!.renderDefault(
+        f.path,
+        remembered: job.remembered,
+      );
       if (_disposed) return;
       String? thumb;
       switch (result) {
@@ -747,7 +757,7 @@ class Indexer {
       if (cur == null ||
           cur.size != f.size ||
           cur.mtimeMs != f.mtimeMs ||
-          scad!.sidecarStamp(f.path) != job.stamp ||
+          scad!.sidecarStamp(f.path, remembered: job.remembered) != job.stamp ||
           cur.thumbPath == thumb) {
         return;
       }

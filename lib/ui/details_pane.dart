@@ -494,7 +494,7 @@ class _ScadBodyState extends State<_ScadBody> {
     if (widget.entry.thumbPath == null) {
       final path = widget.entry.path;
       final state = widget.state;
-      state.scad!.renderDefault(path).then((r) {
+      state.scad!.renderDefault(path, remembered: state.rememberedScadSet(path)).then((r) {
         if (r is ScadOk) state.requeueScad(path);
         if (mounted && r is ScadError) setState(() => _indexError = r.log);
       }, onError: (_) {});

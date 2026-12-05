@@ -380,7 +380,7 @@ void main() {
       expect(find.byKey(const ValueKey('toggle-3d')), findsNothing);
       expect(find.byKey(const ValueKey('param-width')), findsNothing);
       expect(generate, findsNothing);
-      expect(r.calls, ['$root/p.scad']); // error lookup on selection
+      expect(r.calls.map((c) => c.path), ['$root/p.scad']); // error lookup on selection
       expect(scadIndexer.calls, isNot(contains('requeue:$root/p.scad')));
     });
 

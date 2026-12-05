@@ -93,7 +93,7 @@ $body
     final r = fake(ok);
     await r.renderDefault(scad);
     ParamSets()
-      ..put(defaultSetName, {'w': '2'})
+      ..put('A', {'w': '2'})
       ..write(sidecarPathFor(scad));
     await r.renderDefault(scad);
     expect(File(log).readAsLinesSync(), hasLength(2));
@@ -134,26 +134,49 @@ $body
     expect(await r.renderValues(scad, {}), isA<ScadUnavailable>());
   });
 
-  test('passes -P Default iff the sidecar has that set', () async {
+  void writeAB() => ParamSets()
+    ..put('A', {'w': '1'})
+    ..put('B', {'w': '2'})
+    ..write(sidecarPathFor(scad));
+
+  test('renderDefault passes -P with the effective set', () async {
     final r = fake(ok);
-    await r.renderDefault(scad);
-    expect(File(log).readAsStringSync(), isNot(contains('-P')));
-    File(log).deleteSync();
-    ParamSets()
-      ..put('Other', {'w': '1'})
-      ..write(sidecarPathFor(scad));
-    // Interim (named-sets Task 1): any first set is now effective, so the
-    // stamp changes and it re-renders, still without -P until Task 3.
-    File(log).writeAsStringSync('');
-    await r.renderDefault(scad);
-    expect(File(log).readAsStringSync(), isNot(contains('-P')));
-    ParamSets()
-      ..put(defaultSetName, {'w': '1'})
-      ..write(sidecarPathFor(scad));
-    await r.renderDefault(scad);
-    final line = File(log).readAsStringSync();
-    expect(line, contains('-P Default'));
+    writeAB();
+    await r.renderDefault(scad, remembered: 'B');
+    var line = File(log).readAsStringSync();
+    expect(line, contains('-P B'));
     expect(line, contains('-p ${sidecarPathFor(scad)}'));
+    File(log).deleteSync();
+    await r.renderDefault(scad, remembered: 'gone');
+    expect(File(log).readAsStringSync(), contains('-P A'));
+  });
+
+  test('renderDefault with no sets passes no -p', () async {
+    await fake(ok).renderDefault(scad);
+    expect(File(log).readAsStringSync(), isNot(contains('-p')));
+    expect(File(log).readAsStringSync(), isNot(contains('-P')));
+  });
+
+  test('cache key follows the effective set', () async {
+    final r = fake(ok);
+    writeAB();
+    await r.renderDefault(scad, remembered: 'A');
+    await r.renderDefault(scad, remembered: 'B');
+    expect(File(log).readAsLinesSync(), hasLength(2));
+    await r.renderDefault(scad, remembered: 'A');
+    expect(File(log).readAsLinesSync(), hasLength(2));
+  });
+
+  test('saving a non-effective set is a cache hit', () async {
+    final r = fake(ok);
+    writeAB();
+    await r.renderDefault(scad, remembered: 'A');
+    ParamSets()
+      ..put('A', {'w': '1'})
+      ..put('B', {'w': '99'})
+      ..write(sidecarPathFor(scad));
+    await r.renderDefault(scad, remembered: 'A');
+    expect(File(log).readAsLinesSync(), hasLength(1));
   });
 
   test('unparsable sidecar renders with file values', () async {

@@ -53,12 +53,13 @@ void main() {
     expect(size(res)[0], 42);
   }, skip: !present);
 
-  test('renderDefault honours the Default set', () async {
+  test('renderDefault honours the remembered set', () async {
     final scad = write('d.scad', 'w = 10; // [1:100]\ncube([w,1,1]);');
     ParamSets()
-      ..put(defaultSetName, {'w': '33'})
+      ..put('A', {'w': '10'})
+      ..put('B', {'w': '33'})
       ..write(sidecarPathFor(scad));
-    final res = await r.renderDefault(scad);
+    final res = await r.renderDefault(scad, remembered: 'B');
     expect(size(res)[0], 33);
   }, skip: !present);
 }
