@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../scad/param_sets.dart';
 import '../../scad/scad_customizer.dart';
 import '../../scad/scad_params.dart';
 
@@ -28,10 +29,14 @@ class ScadCustomizeSection extends StatelessWidget {
     }
     final rendering = c.status == CustomizeStatus.rendering;
     final theme = Theme.of(context);
+    final parsable = c.sidecarError == null;
+    final noSet = c.selectedSet == null;
+    final saveAndExport = parsable && (c.isDirty || noSet);
     return Column(
       key: const ValueKey('customize-section'),
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        _setRow(context, c, parsable, noSet),
         for (final g in groups.entries)
           if (g.key.isEmpty)
             for (final q in g.value) _ParamField(customizer: c, param: q)
@@ -69,9 +74,9 @@ class ScadCustomizeSection extends StatelessWidget {
               ),
             ],
             OutlinedButton(
-              key: const ValueKey('customize-save'),
-              onPressed: () => _guard(context, c.exportStl),
-              child: const Text('Export STL'),
+              key: const ValueKey('customize-export'),
+              onPressed: rendering ? null : () => _export(context),
+              child: Text(saveAndExport ? 'Save & Export STL' : 'Export STL'),
             ),
             TextButton(
               key: const ValueKey('customize-reset'),
@@ -80,17 +85,6 @@ class ScadCustomizeSection extends StatelessWidget {
             ),
           ],
         ),
-        if (c.sidecarError != null)
-          Padding(
-            padding: const EdgeInsets.only(top: 6),
-            child: Text(
-              c.sidecarError!,
-              key: const ValueKey('customize-sidecar-error'),
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.error,
-              ),
-            ),
-          ),
         if (c.error != null)
           Container(
             key: const ValueKey('customize-error'),
@@ -109,6 +103,221 @@ class ScadCustomizeSection extends StatelessWidget {
     );
   }
 
+  Widget _setRow(
+    BuildContext context,
+    ScadCustomizer c,
+    bool parsable,
+    bool noSet,
+  ) {
+    final theme = Theme.of(context);
+    if (!parsable) {
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 6),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                c.sidecarError!,
+                key: const ValueKey('customize-sidecar-error'),
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.error,
+                ),
+              ),
+            ),
+            ..._setActions(context, c, parsable: false, noSet: noSet),
+          ],
+        ),
+      );
+    }
+    final selected = c.selectedSet;
+    final names = c.setNames;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Wrap(
+        spacing: 8,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          const Text('Set:'),
+          DropdownButton<String>(
+            key: const ValueKey('customize-set-picker'),
+            value: names.contains(selected) ? selected : null,
+            isDense: true,
+            hint: const Text('No saved sets'),
+            items: [
+              for (final n in names)
+                DropdownMenuItem<String>(
+                  value: n,
+                  child: Text(n == selected && c.isDirty ? '$n •' : n),
+                ),
+            ],
+            onChanged: names.isEmpty ? null : (v) => _pick(context, v),
+          ),
+          ..._setActions(context, c, parsable: true, noSet: noSet),
+        ],
+      ),
+    );
+  }
+
+  List<Widget> _setActions(
+    BuildContext context,
+    ScadCustomizer c, {
+    required bool parsable,
+    required bool noSet,
+  }) {
+    return [
+      TextButton(
+        key: const ValueKey('customize-save'),
+        onPressed: parsable && (c.isDirty || noSet)
+            ? () => _guard(context, () => _save(context))
+            : null,
+        child: const Text('Save'),
+      ),
+      TextButton(
+        key: const ValueKey('customize-save-as-new'),
+        onPressed: parsable
+            ? () => _guard(context, () => _saveAsNew(context))
+            : null,
+        child: const Text('Save as new…'),
+      ),
+      PopupMenuButton<String>(
+        key: const ValueKey('customize-set-menu'),
+        enabled: parsable && !noSet,
+        tooltip: 'Rename or delete this set',
+        onSelected: (v) => _guard(
+          context,
+          () => v == 'rename' ? _rename(context) : _delete(context),
+        ),
+        itemBuilder: (_) => const [
+          PopupMenuItem(
+            key: ValueKey('customize-rename'),
+            value: 'rename',
+            child: Text('Rename…'),
+          ),
+          PopupMenuItem(
+            key: ValueKey('customize-delete'),
+            value: 'delete',
+            child: Text('Delete'),
+          ),
+        ],
+      ),
+    ];
+  }
+
+  Future<void> _pick(BuildContext context, String? name) async {
+    final c = customizer;
+    if (name == null || name == c.selectedSet) return;
+    if (c.isDirty) {
+      final ok = await _confirm(
+        context,
+        title: 'Discard changes to ${c.selectedSet ?? 'the parameters'}?',
+        action: 'Discard',
+        key: 'confirm-discard',
+      );
+      if (!ok) return;
+    }
+    if (!context.mounted) return;
+    await _guard(context, () async => c.selectSet(name));
+  }
+
+  /// Asks for a name; null if cancelled.
+  Future<String?> _askName(
+    BuildContext context, {
+    required String title,
+    String initial = '',
+    required Iterable<String> existing,
+  }) {
+    return showDialog<String>(
+      context: context,
+      builder: (_) =>
+          _NameDialog(title: title, initial: initial, existing: existing),
+    );
+  }
+
+  Future<bool> _confirm(
+    BuildContext context, {
+    required String title,
+    required String action,
+    required String key,
+  }) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(title),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            key: ValueKey(key),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(action),
+          ),
+        ],
+      ),
+    );
+    return ok ?? false;
+  }
+
+  /// Asks for a name and saves the form as a new set; false if cancelled.
+  Future<bool> _saveAsNew(BuildContext context) async {
+    final c = customizer;
+    final name = await _askName(
+      context,
+      title: 'Save parameter set',
+      existing: c.setNames,
+    );
+    if (name == null) return false;
+    c.saveAsNew(name);
+    return true;
+  }
+
+  Future<void> _save(BuildContext context) async {
+    final c = customizer;
+    if (c.selectedSet == null) {
+      await _saveAsNew(context);
+    } else {
+      c.save();
+    }
+  }
+
+  Future<void> _rename(BuildContext context) async {
+    final c = customizer;
+    final current = c.selectedSet;
+    if (current == null) return;
+    final name = await _askName(
+      context,
+      title: 'Rename parameter set',
+      initial: current,
+      existing: c.setNames.where((n) => n != current),
+    );
+    if (name != null) c.renameSet(name);
+  }
+
+  Future<void> _delete(BuildContext context) async {
+    final c = customizer;
+    final current = c.selectedSet;
+    if (current == null) return;
+    final ok = await _confirm(
+      context,
+      title: 'Delete set $current?',
+      action: 'Delete',
+      key: 'confirm-delete',
+    );
+    if (ok) c.deleteSet();
+  }
+
+  Future<void> _export(BuildContext context) => _guard(context, () async {
+    final c = customizer;
+    // The sidecar or scad may have changed on disk since the pane loaded.
+    await c.ensureLoaded();
+    if (!context.mounted) return;
+    if (c.sidecarError == null && c.selectedSet == null) {
+      if (!await _saveAsNew(context)) return;
+    }
+    await c.exportStl();
+  });
+
   Future<void> _guard(
     BuildContext context,
     Future<void> Function() body,
@@ -121,6 +330,65 @@ class ScadCustomizeSection extends StatelessWidget {
         ?..hideCurrentSnackBar()
         ..showSnackBar(SnackBar(content: Text('$e')));
     }
+  }
+}
+
+/// Asks for a set name, validating it live against [existing].
+class _NameDialog extends StatefulWidget {
+  const _NameDialog({
+    required this.title,
+    required this.initial,
+    required this.existing,
+  });
+
+  final String title;
+  final String initial;
+  final Iterable<String> existing;
+
+  @override
+  State<_NameDialog> createState() => _NameDialogState();
+}
+
+class _NameDialogState extends State<_NameDialog> {
+  late final TextEditingController _c = TextEditingController(
+    text: widget.initial,
+  );
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final error = setNameError(_c.text, widget.existing);
+    return AlertDialog(
+      title: Text(widget.title),
+      content: TextField(
+        key: const ValueKey('set-name-field'),
+        controller: _c,
+        autofocus: true,
+        decoration: InputDecoration(errorText: error),
+        onChanged: (_) => setState(() {}),
+        onSubmitted: (_) {
+          if (error == null) Navigator.pop(context, _c.text.trim());
+        },
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          key: const ValueKey('set-name-ok'),
+          onPressed: error == null
+              ? () => Navigator.pop(context, _c.text.trim())
+              : null,
+          child: const Text('OK'),
+        ),
+      ],
+    );
   }
 }
 

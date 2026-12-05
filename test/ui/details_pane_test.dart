@@ -380,7 +380,9 @@ void main() {
       expect(find.byKey(const ValueKey('toggle-3d')), findsNothing);
       expect(find.byKey(const ValueKey('param-width')), findsNothing);
       expect(generate, findsNothing);
-      expect(r.calls.map((c) => c.path), ['$root/p.scad']); // error lookup on selection
+      expect(r.calls.map((c) => c.path), [
+        '$root/p.scad',
+      ]); // error lookup on selection
       expect(scadIndexer.calls, isNot(contains('requeue:$root/p.scad')));
     });
 
@@ -394,6 +396,15 @@ void main() {
       expect(source, findsNothing);
       expect(find.byKey(const ValueKey('toggle-3d')), findsOneWidget);
       expect(find.byKey(const ValueKey('param-width')), findsOneWidget);
+    });
+
+    testWidgets('no Save as default button', (t) async {
+      useScad();
+      await t.runAsync(() => state.chooseRoot(root));
+      await addScad('p.scad', thumb: '$root/none.png');
+      await pumpPane(t, 'p.scad');
+      expect(generate, findsOneWidget);
+      expect(find.byKey(const ValueKey('customize-default')), findsNothing);
     });
 
     testWidgets('a render that works now queues a new index render', (t) async {

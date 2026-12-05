@@ -482,7 +482,8 @@ class _ScadBodyState extends State<_ScadBody> {
   late final ScadCustomizer _customizer = widget.state.customizerFor(
     widget.entry.path,
   );
-  // Reloads if the file or its Default set changed since the last load.
+  // Reloads if the file or its sidecar (parameter sets) changed since the
+  // last load; Export STL also calls ensureLoaded before it writes.
   late final Future<void> _loaded = _customizer.ensureLoaded();
   String? _indexError;
 
@@ -494,10 +495,12 @@ class _ScadBodyState extends State<_ScadBody> {
     if (widget.entry.thumbPath == null) {
       final path = widget.entry.path;
       final state = widget.state;
-      state.scad!.renderDefault(path, remembered: state.rememberedScadSet(path)).then((r) {
-        if (r is ScadOk) state.requeueScad(path);
-        if (mounted && r is ScadError) setState(() => _indexError = r.log);
-      }, onError: (_) {});
+      state.scad!
+          .renderDefault(path, remembered: state.rememberedScadSet(path))
+          .then((r) {
+            if (r is ScadOk) state.requeueScad(path);
+            if (mounted && r is ScadError) setState(() => _indexError = r.log);
+          }, onError: (_) {});
     }
   }
 

@@ -148,7 +148,7 @@ void main() {
     await t.runAsync(c.load);
     renderer.valueResult = ScadOk('${tmp.path}/gen.stl');
     await pumpSection(t);
-    await t.tap(key('customize-save'));
+    await t.tap(key('customize-export'));
     // The staging copy is real (async) file IO.
     for (var i = 0; i < 50 && copied.isEmpty; i++) {
       await t.runAsync(
@@ -160,13 +160,143 @@ void main() {
     expect(copied.single, endsWith('/part-Wide.stl'));
   });
 
-  testWidgets('Export STL without a set shows the error', (t) async {
+  void writeSets(String json) =>
+      File('${tmp.path}/part.json').writeAsStringSync(json);
+
+  const twoSets = '{"parameterSets":{"A":{"width":"30"},"B":{"width":"40"}}}';
+
+  Future<void> waitCopied(WidgetTester t) async {
+    for (var i = 0; i < 50 && copied.isEmpty; i++) {
+      await t.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+      await t.pump();
+    }
+  }
+
+  String exportLabel(WidgetTester t) =>
+      (t.widget<OutlinedButton>(key('customize-export')).child! as Text).data!;
+
+  testWidgets('picker lists sets and marks the dirty one', (t) async {
+    writeSets(twoSets);
+    await t.runAsync(c.load);
     await pumpSection(t);
-    await t.tap(key('customize-save'));
+    expect(find.text('A'), findsWidgets);
+    await t.tap(key('customize-set-picker'));
     await t.pump();
+    expect(find.text('A'), findsWidgets);
+    expect(find.text('B'), findsWidgets);
+    await t.tap(find.text('A').last);
     await t.pump();
-    expect(find.byType(SnackBar), findsOneWidget);
-    expect(copied, isEmpty);
+    expect(exportLabel(t), 'Export STL');
+    await t.enterText(key('param-width-field'), '33');
+    await t.pump();
+    expect(find.text('A •'), findsWidgets);
+    expect(exportLabel(t), 'Save & Export STL');
+  });
+
+  testWidgets('switching with unsaved changes asks to discard', (t) async {
+    writeSets(twoSets);
+    await t.runAsync(c.load);
+    await pumpSection(t);
+    await t.enterText(key('param-width-field'), '33');
+    await t.pump();
+    Future<void> pickB() async {
+      await t.tap(key('customize-set-picker'));
+      await t.pump();
+      await t.tap(find.text('B').last);
+      await t.pumpAndSettle();
+    }
+
+    await pickB();
+    expect(find.text('Discard changes to A?'), findsOneWidget);
+    await t.tap(find.text('Cancel'));
+    await t.pumpAndSettle();
+    expect(c.selectedSet, 'A');
+    expect(c.values['width'], 33);
+    await pickB();
+    await t.tap(key('confirm-discard'));
+    await t.pumpAndSettle();
+    expect(c.selectedSet, 'B');
+    expect(c.values['width'], 40);
+  });
+
+  testWidgets('save as new asks for a name and rejects a duplicate', (t) async {
+    writeSets(twoSets);
+    await t.runAsync(c.load);
+    await pumpSection(t);
+    await t.tap(key('customize-save-as-new'));
+    await t.pumpAndSettle();
+    expect(t.widget<FilledButton>(key('set-name-ok')).onPressed, isNull);
+    await t.enterText(key('set-name-field'), 'A');
+    await t.pump();
+    expect(find.text('A set named "A" already exists'), findsOneWidget);
+    expect(t.widget<FilledButton>(key('set-name-ok')).onPressed, isNull);
+    await t.enterText(key('set-name-field'), 'Wide');
+    await t.pump();
+    await t.tap(key('set-name-ok'));
+    await t.pumpAndSettle();
+    expect(c.selectedSet, 'Wide');
+  });
+
+  testWidgets('no sets: Save & Export asks for a name, then exports', (
+    t,
+  ) async {
+    File('${tmp.path}/gen.stl').writeAsStringSync('solid x');
+    renderer.valueResult = ScadOk('${tmp.path}/gen.stl');
+    await pumpSection(t);
+    expect(find.text('No saved sets'), findsOneWidget);
+    expect(exportLabel(t), 'Save & Export STL');
+    await t.tap(key('customize-export'));
+    // ensureLoaded's future belongs to the real zone.
+    await t.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 10)),
+    );
+    await t.pumpAndSettle();
+    expect(find.text('Save parameter set'), findsOneWidget);
+    await t.enterText(key('set-name-field'), 'Wide');
+    await t.pump();
+    await t.tap(key('set-name-ok'));
+    await t.pump();
+    await waitCopied(t);
+    expect(c.selectedSet, 'Wide');
+    expect(copied.single, endsWith('/part-Wide.stl'));
+  });
+
+  testWidgets('rename uses the name dialog', (t) async {
+    writeSets(twoSets);
+    await t.runAsync(c.load);
+    await pumpSection(t);
+    await t.tap(key('customize-set-menu'));
+    await t.pumpAndSettle();
+    await t.tap(key('customize-rename'));
+    await t.pumpAndSettle();
+    expect(find.text('Rename parameter set'), findsOneWidget);
+    await t.enterText(key('set-name-field'), 'B');
+    await t.pump();
+    expect(t.widget<FilledButton>(key('set-name-ok')).onPressed, isNull);
+    await t.enterText(key('set-name-field'), 'Z');
+    await t.pump();
+    await t.tap(key('set-name-ok'));
+    await t.pumpAndSettle();
+    expect(c.setNames, ['Z', 'B']);
+    expect(c.selectedSet, 'Z');
+  });
+
+  testWidgets('delete confirms and falls back', (t) async {
+    writeSets(twoSets);
+    await t.runAsync(c.load);
+    await pumpSection(t);
+    await t.tap(key('customize-set-menu'));
+    await t.pumpAndSettle();
+    await t.tap(key('customize-delete'));
+    await t.pumpAndSettle();
+    expect(find.text('Delete set A?'), findsOneWidget);
+    await t.tap(key('confirm-delete'));
+    await t.pumpAndSettle();
+    expect(c.setNames, ['B']);
+    expect(c.selectedSet, 'B');
+    expect(c.values['width'], 40);
   });
 
   testWidgets('Cancel is visible only while rendering', (t) async {
@@ -182,15 +312,26 @@ void main() {
     expect(key('customize-cancel'), findsNothing);
   });
 
-  testWidgets('a sidecar error shows a warning', (t) async {
-    File('${tmp.path}/part.json').writeAsStringSync('{ not json');
+  testWidgets('unparsable sidecar disables set actions; export reads '
+      'Export STL', (t) async {
+    writeSets('{ not json');
     await t.runAsync(c.load);
     await pumpSection(t);
+    expect(find.textContaining('Could not read part.json'), findsOneWidget);
+    expect(key('customize-set-picker'), findsNothing);
     expect(
       t.widget<ButtonStyleButton>(key('customize-save')).onPressed,
-      isNotNull,
+      isNull,
     );
-    expect(find.textContaining('Could not read part.json'), findsOneWidget);
+    expect(
+      t.widget<ButtonStyleButton>(key('customize-save-as-new')).onPressed,
+      isNull,
+    );
+    expect(
+      t.widget<PopupMenuButton<String>>(key('customize-set-menu')).enabled,
+      isFalse,
+    );
+    expect(exportLabel(t), 'Export STL');
   });
 
   testWidgets('a render error shows in a selectable box', (t) async {
