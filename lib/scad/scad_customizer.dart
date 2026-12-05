@@ -45,6 +45,10 @@ class ScadCustomizer extends ChangeNotifier {
   String? _error;
   String? _generatedStl;
   Map<String, String>? _generatedValues;
+
+  /// The scad fingerprint taken when the [generatedStl] render started; an
+  /// export only reuses a render of the scad as it is now.
+  String? _generatedScad;
   RenderCancel? _cancel;
   int _generation = 0;
   int _exportCounter = 0;
@@ -317,27 +321,27 @@ class ScadCustomizer extends ChangeNotifier {
       if (isDirty) save();
     }
     final want = _encoded();
-    if (_generatedStl == null || !mapEquals(_generatedValues, want)) {
+    // Fixed before any await: the name must say the set whose values render.
+    final selected = _selected;
+    final setName = _sidecarError == null ? selected : null;
+    bool current() =>
+        _generatedStl != null &&
+        mapEquals(_generatedValues, want) &&
+        _generatedScad != null &&
+        _generatedScad == _scadFingerprint();
+    if (!current()) {
       await generate();
-      if (_disposed ||
-          _status != CustomizeStatus.done ||
-          !mapEquals(_generatedValues, want)) {
-        return;
-      }
+      if (_disposed || _status != CustomizeStatus.done || !current()) return;
     }
+    // Another set was selected (or a reload moved the selection) meanwhile.
+    if (_selected != selected) return;
     final stl = _generatedStl!;
     final dir = p.join(
       p.dirname(stl),
       'out',
       '${DateTime.now().millisecondsSinceEpoch}-${_exportCounter++}',
     );
-    final named = p.join(
-      dir,
-      exportFileName(
-        p.basename(scadPath),
-        _sidecarError == null ? _selected : null,
-      ),
-    );
+    final named = p.join(dir, exportFileName(p.basename(scadPath), setName));
     await Directory(dir).create(recursive: true);
     await File(stl).copy(named);
     await _copyInto(named, p.dirname(scadPath));
@@ -353,6 +357,7 @@ class ScadCustomizer extends ChangeNotifier {
     _error = null;
     _notify();
     final encoded = _encoded();
+    final scad = _scadFingerprint();
     ScadResult result;
     try {
       result = await _renderer.renderValues(scadPath, encoded, cancel: cancel);
@@ -364,6 +369,7 @@ class ScadCustomizer extends ChangeNotifier {
       case ScadOk(:final stlPath):
         _generatedStl = stlPath;
         _generatedValues = encoded;
+        _generatedScad = scad;
         _status = CustomizeStatus.done;
       case ScadEmpty():
         _status = CustomizeStatus.failed;

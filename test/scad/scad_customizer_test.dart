@@ -517,6 +517,58 @@ void main() {
       expect(exports, hasLength(1));
     });
 
+    void bumpBracket() => File(bracket)
+      ..writeAsStringSync('$src// edited\n')
+      ..setLastModifiedSync(DateTime.now().add(Duration(minutes: ++bump)));
+
+    test('exportStl renders again after the scad changed', () async {
+      writeSets({
+        'A': {'w': '1'},
+      });
+      await c.load();
+      await c.generate();
+      bumpBracket(); // same params, other geometry
+      await c.ensureLoaded();
+      await c.exportStl();
+      expect(fake.valueCalls, hasLength(2));
+      expect(exports, hasLength(1));
+    });
+
+    test('a render of a scad that changed meanwhile is not exported', () async {
+      writeSets({
+        'A': {'w': '1'},
+      });
+      await c.load();
+      final hold = Completer<void>();
+      fake.valueHolds.add(hold);
+      final f = c.generate();
+      bumpBracket();
+      hold.complete();
+      await f;
+      expect(c.status, CustomizeStatus.done); // still shown as a preview
+      await c.exportStl();
+      expect(fake.valueCalls, hasLength(2));
+      expect(exports, hasLength(1));
+    });
+
+    test('exportStl exports nothing if another set is selected during the '
+        'render', () async {
+      writeSets({
+        'A': {'w': '1'},
+        'B': {'w': '2'},
+      });
+      await c.load();
+      final hold = Completer<void>();
+      fake.valueHolds.add(hold);
+      final f = c.exportStl();
+      expect(fake.valueCalls.single.values['w'], '1');
+      c.selectSet('B');
+      hold.complete();
+      await f;
+      expect(exports, isEmpty);
+      expect(c.selectedSet, 'B');
+    });
+
     test('exportStl exports nothing when the render fails', () async {
       writeSets({
         'A': {'w': '1'},
