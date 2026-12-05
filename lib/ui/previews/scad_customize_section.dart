@@ -70,17 +70,8 @@ class ScadCustomizeSection extends StatelessWidget {
             ],
             OutlinedButton(
               key: const ValueKey('customize-save'),
-              onPressed: c.generatedStl == null
-                  ? null
-                  : () => _guard(context, c.saveToProject),
-              child: const Text('Save to project'),
-            ),
-            OutlinedButton(
-              key: const ValueKey('customize-default'),
-              onPressed: c.sidecarError != null
-                  ? null
-                  : () => _guard(context, c.saveAsDefault),
-              child: const Text('Save as default'),
+              onPressed: () => _guard(context, c.exportStl),
+              child: const Text('Export STL'),
             ),
             TextButton(
               key: const ValueKey('customize-reset'),

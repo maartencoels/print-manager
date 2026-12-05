@@ -30,7 +30,7 @@ void main() {
       }),
     );
     final sets = ParamSets.read(path)!;
-    sets.put(defaultSetName, {'a': '5'});
+    sets.put('Default', {'a': '5'});
     sets.write(path);
     final out = jsonDecode(File(path).readAsStringSync()) as Map;
     expect(out['extra'], 1);
@@ -43,7 +43,7 @@ void main() {
     final path = '${dir.path}/new.json';
     expect(ParamSets.read(path), isNull);
     final sets = ParamSets();
-    sets.put(defaultSetName, {'w': '3'});
+    sets.put('Default', {'w': '3'});
     sets.write(path);
     expect(jsonDecode(File(path).readAsStringSync()), {
       'fileFormatVersion': '1',
@@ -263,6 +263,19 @@ void main() {
       expect(utf8.encode(n).length, lessThanOrEqualTo(200));
       expect(n, isNot(contains('�')));
       expect(n.substring(8, n.length - 4), '日' * ((200 - 12) ~/ 3));
+    });
+
+    test('a huge multi-byte stem is trimmed on a character boundary', () {
+      for (final set in ['Wide', null]) {
+        final n = exportFileName('${'é/:' * 200}.scad', set);
+        expect(utf8.encode(n).length, lessThanOrEqualTo(200));
+        expect(utf8.decode(utf8.encode(n)), n);
+        expect(n, endsWith('.stl'));
+        expect(n.contains('/') || n.contains(':'), isFalse);
+      }
+      final n = exportFileName('${'日' * 200}.scad', null);
+      expect(utf8.encode(n).length, lessThanOrEqualTo(200));
+      expect(n, '${'日' * 65}.stl');
     });
   });
 }

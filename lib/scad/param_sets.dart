@@ -9,9 +9,6 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:print_browser/scad/scad_params.dart';
 
-// Removed in Task 4 of the named-sets plan.
-const defaultSetName = 'Default', lastUsedSetName = 'Last used';
-
 /// The sidecar next to [scadPath]: same directory and name, `.json`.
 String sidecarPathFor(String scadPath) {
   final dot = scadPath.lastIndexOf('.');
@@ -185,29 +182,6 @@ Map<String, Object> valuesFor(
       p.name: set?[p.name] == null
           ? p.defaultValue
           : decodeScadValue(set![p.name]!, p),
-  };
-}
-
-// Removed in Task 4 of the named-sets plan.
-Map<String, Object> effectiveValues(
-  List<ScadParam> params,
-  ParamSets? sets, {
-  required bool preferLastUsed,
-}) {
-  final layers = [
-    sets?.set(defaultSetName),
-    if (preferLastUsed) sets?.set(lastUsedSetName),
-  ];
-  return {
-    for (final p in params)
-      p.name: () {
-        var v = p.defaultValue;
-        for (final layer in layers) {
-          final raw = layer?[p.name];
-          if (raw != null) v = decodeScadValue(raw, p);
-        }
-        return v;
-      }(),
   };
 }
 

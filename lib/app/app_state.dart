@@ -81,7 +81,8 @@ class AppState extends ChangeNotifier {
         scadPath: scadPath,
         renderer: renderer,
         copyInto: (f, d) => moveOrCopy([f], d, copy: true),
-        refreshFolder: refreshFolderIndex,
+        rememberedSet: () => rememberedScadSet(scadPath),
+        remember: (n) => rememberScadSet(scadPath, n),
       ),
     );
   }
@@ -91,13 +92,6 @@ class AppState extends ChangeNotifier {
       c.dispose();
     }
     _customizers.clear();
-  }
-
-  /// Re-indexes [folder] in the background.
-  void refreshFolderIndex(String folder) {
-    final i = _indexer;
-    if (i == null) return;
-    unawaited(i.refreshFolder(folder).then((_) {}, onError: _fail));
   }
 
   /// Renders [scadPath]'s thumbnail again in the background (see

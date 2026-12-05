@@ -240,14 +240,15 @@ $body
     expect(fake(ok).sidecarStamp(scad), 0);
   });
 
-  test('writing Last used still hits the default render cache', () async {
+  test('writing a set that is not effective still hits the default render '
+      'cache', () async {
     final r = fake(ok);
     ParamSets()
-      ..put(defaultSetName, {'w': '1'})
+      ..put('A', {'w': '1'})
       ..write(sidecarPathFor(scad));
     final a = await r.renderDefault(scad);
     ParamSets.read(sidecarPathFor(scad))!
-      ..put(lastUsedSetName, {'w': '5'})
+      ..put('B', {'w': '5'})
       ..write(sidecarPathFor(scad));
     File(sidecarPathFor(scad))
         .setLastModifiedSync(DateTime.now().add(const Duration(minutes: 1)));

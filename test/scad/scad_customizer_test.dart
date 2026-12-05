@@ -6,7 +6,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:print_browser/scad/openscad_renderer.dart';
 import 'package:print_browser/scad/scad_customizer.dart';
-import 'package:print_browser/scad/scad_params.dart';
 
 import '../fixtures/fakes.dart';
 
@@ -21,8 +20,21 @@ void main() {
   late Directory dir;
   late String scad, sidecar;
   late FakeScadRenderer fake;
-  late List<String> copied, refreshed;
+  late List<String> copied;
+  late List<String?> remembers;
+  String? remembered;
   late ScadCustomizer c;
+
+  ScadCustomizer make(
+    String path, {
+    Future<void> Function(String f, String d)? copyInto,
+  }) => ScadCustomizer(
+    scadPath: path,
+    renderer: fake,
+    copyInto: copyInto ?? (f, d) async => copied.add('$f -> $d'),
+    rememberedSet: () => remembered,
+    remember: remembers.add,
+  );
 
   setUp(() {
     dir = Directory.systemTemp.createTempSync('customizer');
@@ -31,23 +43,16 @@ void main() {
     File(scad).writeAsStringSync(_source);
     fake = FakeScadRenderer();
     copied = [];
-    refreshed = [];
-    c = ScadCustomizer(
-      scadPath: scad,
-      renderer: fake,
-      copyInto: (f, d) async => copied.add('$f -> $d'),
-      refreshFolder: refreshed.add,
-    );
+    remembers = [];
+    remembered = null;
+    c = make(scad);
   });
   tearDown(() {
     c.dispose();
     dir.deleteSync(recursive: true);
   });
 
-  Map<String, dynamic> sidecarJson() =>
-      jsonDecode(File(sidecar).readAsStringSync()) as Map<String, dynamic>;
-
-  test('load picks Last used over Default over file values', () async {
+  test('load uses the first set over the file values', () async {
     File(sidecar).writeAsStringSync(
       jsonEncode({
         'fileFormatVersion': '1',
@@ -58,8 +63,19 @@ void main() {
       }),
     );
     await c.load();
-    expect(c.values, {'width': 150, 'lid': false, 'label': 'hi'});
+    expect(c.values, {'width': 120, 'lid': false, 'label': 'hi'});
+    expect(c.setNames, ['Default', 'Last used']);
+    expect(c.selectedSet, 'Default');
+    expect(c.isDirty, isFalse);
     expect(c.sidecarError, isNull);
+  });
+
+  test('without sets the form shows the file values', () async {
+    await c.load();
+    expect(c.values, {'width': 100, 'lid': true, 'label': 'hi'});
+    expect(c.setNames, isEmpty);
+    expect(c.selectedSet, isNull);
+    expect(c.isDirty, isFalse);
   });
 
   group('ensureLoaded', () {
@@ -76,35 +92,51 @@ void main() {
 
     test('reloads after the scad changed', () async {
       await c.ensureLoaded();
-      c.setValue('width', 130);
       bumpScad('depth = 5; // [1:10]\ncube(depth);\n');
       await c.ensureLoaded();
       expect(c.params.map((q) => q.name), ['depth']);
       expect(c.values, {'depth': 5});
     });
 
-    test('reloads after the Default set changed elsewhere', () async {
+    test('a scad change keeps edits only for params still declared', () async {
+      await c.ensureLoaded();
+      c.setValue('width', 130);
+      c.setValue('label', 'yo');
+      bumpScad('width = 100;\ndepth = 5; // [1:10]\ncube(depth);\n');
+      await c.ensureLoaded();
+      expect(c.values, {'width': 130, 'depth': 5});
+      expect(c.isDirty, isTrue);
+    });
+
+    test('reloads after the sidecar changed elsewhere', () async {
       await c.ensureLoaded();
       File(sidecar).writeAsStringSync(
         jsonEncode({
           'parameterSets': {
-            'Default': {'width': '42'},
+            'Mine': {'width': '42'},
           },
         }),
       );
       await c.ensureLoaded();
       expect(c.values['width'], 42);
+      expect(c.setNames, ['Mine']);
+      expect(c.selectedSet, 'Mine');
     });
 
     test('its own writes do not reload', () async {
-      await c.ensureLoaded();
-      c.setValue('width', 130);
-      await c.generate(); // writes Last used
+      File(sidecar).writeAsStringSync(
+        jsonEncode({
+          'parameterSets': {
+            'A': {'width': '1'},
+          },
+        }),
+      );
+      final first = c.ensureLoaded();
+      await first;
       c.setValue('width', 140);
-      await c.saveAsDefault(); // writes Default
-      c.setValue('width', 150);
-      await c.ensureLoaded();
-      expect(c.values['width'], 150);
+      c.save();
+      c.saveAsNew('B');
+      expect(identical(c.ensureLoaded(), first), isTrue);
     });
 
     test('does not reload while rendering', () async {
@@ -123,7 +155,7 @@ void main() {
     });
   });
 
-  test('generate renders then writes Last used', () async {
+  test('generate renders and writes nothing', () async {
     await c.load();
     final hold = Completer<void>();
     fake.valueHolds.add(hold);
@@ -139,11 +171,7 @@ void main() {
       'lid': 'true',
       'label': 'hi',
     });
-    expect(sidecarJson()['parameterSets']['Last used'], {
-      'width': '120',
-      'lid': 'true',
-      'label': 'hi',
-    });
+    expect(File(sidecar).existsSync(), isFalse);
   });
 
   test('a failing render sets error and leaves the sidecar alone', () async {
@@ -211,205 +239,392 @@ void main() {
     c.dispose();
     expect(fake.valueCalls.single.cancel!.isCancelled, isTrue);
     await f;
-    c = ScadCustomizer(
-      scadPath: scad,
-      renderer: fake,
-      copyInto: (f, d) async {},
-      refreshFolder: (_) {},
-    ); // for tearDown
-  });
-
-  test('saveAsDefault keeps foreign sets and merges old keys', () async {
-    File(sidecar).writeAsStringSync(
-      jsonEncode({
-        'fileFormatVersion': '1',
-        'extra': 1,
-        'parameterSets': {
-          'Mine': {'width': '1'},
-          'Default': {'gone': '7'},
-        },
-      }),
-    );
-    await c.load();
-    c.setValue('width', 130);
-    await c.saveAsDefault();
-    final j = sidecarJson();
-    expect(j['extra'], 1);
-    expect(j['parameterSets']['Mine'], {'width': '1'});
-    expect(j['parameterSets']['Default'], {
-      'gone': '7',
-      'width': '130',
-      'lid': 'true',
-      'label': 'hi',
-    });
-    expect(refreshed, [dir.path]);
+    c = make(scad); // for tearDown
   });
 
   test('resetToOriginal restores file defaults, sidecar unchanged', () async {
     File(sidecar).writeAsStringSync(
       jsonEncode({
         'parameterSets': {
-          'Default': {'width': '120'},
+          'A': {'width': '120'},
         },
       }),
     );
     final before = File(sidecar).readAsStringSync();
     await c.load();
     expect(c.values['width'], 120);
+    expect(c.isDirty, isFalse);
     c.resetToOriginal();
     expect(c.values, {'width': 100, 'lid': true, 'label': 'hi'});
+    expect(c.isDirty, isTrue);
+    expect(c.selectedSet, 'A');
     expect(File(sidecar).readAsStringSync(), before);
   });
 
-  test('unparsable sidecar: generate works, file untouched', () async {
-    File(sidecar).writeAsStringSync('{not json');
-    await c.load();
-    expect(
-      c.sidecarError,
-      'Could not read box.json; parameter sets are not saved',
-    );
-    expect(c.values['width'], 100);
-    await c.generate();
-    expect(c.status, CustomizeStatus.done);
-    await c.saveAsDefault();
-    expect(File(sidecar).readAsStringSync(), '{not json');
-    expect(refreshed, isEmpty);
-  });
-
-  group('outputFileName', () {
-    ScadParam num_(String n, num d) =>
-        ScadParam(name: n, defaultValue: d, widget: ParamWidget.number);
-    final box = [
-      num_('width', 100),
-      ScadParam(name: 'lid', defaultValue: true, widget: ParamWidget.checkbox),
-      ScadParam(
-        name: 'v',
-        defaultValue: <num>[1, 2],
-        widget: ParamWidget.vector,
-      ),
-      ScadParam(name: 'label', defaultValue: 'a', widget: ParamWidget.text),
-    ];
-
-    test('lists changed parameters', () {
+  test(
+    'unparsable sidecar: generate works, set actions write nothing',
+    () async {
+      File(sidecar).writeAsStringSync('{not json');
+      await c.load();
       expect(
-        outputFileName('box.scad', box, {
-          'width': 120,
-          'lid': false,
-          'v': <num>[1, 2],
-          'label': 'a',
-        }),
-        'box (width=120, lid=false).stl',
+        c.sidecarError,
+        'Could not read box.json; parameter sets are not saved',
       );
-      expect(
-        outputFileName('box.scad', box, {
-          'v': <num>[3, 4],
-        }),
-        'box (v=[3,4]).stl',
-      );
-    });
+      expect(c.values['width'], 100);
+      expect(c.setNames, isEmpty);
+      await c.generate();
+      expect(c.status, CustomizeStatus.done);
+      expect(() => c.saveAsNew('A'), throwsStateError);
+      expect(File(sidecar).readAsStringSync(), '{not json');
+      expect(remembers, isEmpty);
+    },
+  );
 
-    test('no change gives the bare stem', () {
-      expect(
-        outputFileName('box.scad', box, {'width': 100, 'lid': true}),
-        'box.stl',
-      );
-    });
+  group('named sets', () {
+    late String bracket, bracketJson;
+    late List<({String file, String dir})> exports;
+    var bump = 0;
 
-    test('sanitizes and truncates', () {
-      final name = outputFileName('box.scad', box, {
-        'width': 120,
-        'label': 'é/:\n' * 125,
-      });
-      expect(utf8.encode(name).length, lessThanOrEqualTo(200));
-      expect(name, startsWith('box (width=120, …'));
-      expect(name, endsWith(', …).stl'));
-      expect(name.contains('/'), isFalse);
-      expect(name.contains(':'), isFalse);
-      expect(name.contains('\n'), isFalse);
-    });
-  });
+    const src = 'w = 1; // [0:100]\nh = 4;\ncube([w, h, 1]);\n';
 
-  test('saveToProject copies a named file into the scad folder', () async {
-    await c.load();
-    final stl = File(p.join(dir.path, 'gen', 'x.stl'))
-      ..createSync(recursive: true)
-      ..writeAsStringSync('stl');
-    fake.valueResult = ScadOk(stl.path);
-    c.setValue('width', 120);
-    await c.generate();
-    String? staged;
-    c.dispose();
-    c = ScadCustomizer(
-      scadPath: scad,
-      renderer: fake,
-      copyInto: (f, d) async {
-        staged = f;
-        expect(File(f).readAsStringSync(), 'stl');
-        copied.add(d);
-      },
-      refreshFolder: refreshed.add,
-    );
-    await c.load();
-    c.setValue('width', 120);
-    await c.generate();
-    await c.saveToProject();
-    expect(p.basename(staged!), 'box (width=120).stl');
-    expect(p.dirname(p.dirname(p.dirname(staged!))), p.join(dir.path, 'gen'));
-    expect(p.basename(p.dirname(p.dirname(staged!))), 'out');
-    expect(copied, [dir.path]);
-  });
-
-  test('saveToProject names the file from the rendered values', () async {
-    final stl = File(p.join(dir.path, 'gen', 'x.stl'))
-      ..createSync(recursive: true)
-      ..writeAsStringSync('stl');
-    String? staged;
-    c.dispose();
-    c = ScadCustomizer(
-      scadPath: scad,
-      renderer: fake,
-      copyInto: (f, d) async => staged = f,
-      refreshFolder: refreshed.add,
-    );
-    await c.load();
-    fake.valueResult = ScadOk(stl.path);
-    c.setValue('width', 120);
-    await c.generate();
-    c.setValue('width', 130);
-    await c.saveToProject();
-    expect(p.basename(staged!), 'box (width=120).stl');
-  });
-
-  group('outputFileName byte limits', () {
-    ScadParam t(String n) =>
-        ScadParam(name: n, defaultValue: 'a', widget: ParamWidget.text);
-
-    void check(String name) {
-      expect(utf8.encode(name).length, lessThanOrEqualTo(200));
-      expect(utf8.decode(utf8.encode(name)), name);
-      expect(name, endsWith('.stl'));
-      expect(name.contains('/') || name.contains(':'), isFalse);
+    /// Writes the sidecar as another program would, with a fresh mtime.
+    void writeSets(Map<String, Map<String, String>> sets) {
+      File(bracketJson)
+        ..writeAsStringSync(
+          jsonEncode({'fileFormatVersion': '1', 'parameterSets': sets}),
+        )
+        ..setLastModifiedSync(DateTime.now().add(Duration(minutes: ++bump)));
     }
 
-    test('a huge multi-byte stem is trimmed on a character boundary', () {
-      final name = outputFileName('${'é/:' * 200}.scad', [t('a')], {'a': 'b'});
-      check(name);
-      expect(name, contains(' (…).stl'));
-    });
+    Map<String, dynamic> sets() =>
+        (jsonDecode(File(bracketJson).readAsStringSync())
+                as Map<String, dynamic>)['parameterSets']
+            as Map<String, dynamic>;
 
-    test('a huge stem with no changes is trimmed', () {
-      check(outputFileName('${'日' * 200}.scad', [t('a')], {'a': 'a'}));
-    });
-
-    test('only the first of several items fits', () {
-      final long = 'é' * 90;
-      final name = outputFileName(
-        'box.scad',
-        [t('a'), t('b'), t('c')],
-        {'a': 'x', 'b': long, 'c': long},
+    setUp(() {
+      bracket = p.join(dir.path, 'bracket.scad');
+      bracketJson = p.join(dir.path, 'bracket.json');
+      File(bracket).writeAsStringSync(src);
+      exports = [];
+      fake.valueResult = ScadOk(
+        (File(p.join(dir.path, 'gen', 'x.stl'))
+              ..createSync(recursive: true)
+              ..writeAsStringSync('stl'))
+            .path,
       );
-      check(name);
-      expect(name, 'box (a=x, …).stl');
+      c.dispose();
+      c = make(
+        bracket,
+        copyInto: (f, d) async {
+          expect(File(f).readAsStringSync(), 'stl');
+          exports.add((file: f, dir: d));
+        },
+      );
     });
+
+    test('opens on the remembered set, else the first', () async {
+      writeSets({
+        'A': {'w': '1'},
+        'B': {'w': '2'},
+      });
+      remembered = 'B';
+      await c.load();
+      expect(c.values['w'], 2);
+      expect(c.selectedSet, 'B');
+      c.dispose();
+      remembered = null;
+      c = make(bracket);
+      await c.load();
+      expect(c.values['w'], 1);
+      expect(c.selectedSet, 'A');
+      // A remembered set that no longer exists falls back to the first.
+      c.dispose();
+      remembered = 'gone';
+      c = make(bracket);
+      await c.load();
+      expect(c.selectedSet, 'A');
+      expect(remembers, isEmpty);
+    });
+
+    test('generate never writes the sidecar', () async {
+      writeSets({
+        'A': {'w': '1'},
+      });
+      final before = File(bracketJson).readAsBytesSync();
+      await c.load();
+      c.setValue('w', 7);
+      await c.generate();
+      expect(c.status, CustomizeStatus.done);
+      expect(File(bracketJson).readAsBytesSync(), before);
+      expect(c.isDirty, isTrue);
+      expect(sets().keys, ['A']);
+    });
+
+    test('save writes the selected set only and keeps foreign keys', () async {
+      writeSets({
+        'A': {'w': '1', 'old': 'x'},
+        'B': {'w': '2'},
+      });
+      await c.load();
+      c.setValue('w', 5);
+      expect(c.isDirty, isTrue);
+      c.save();
+      expect(sets(), {
+        'A': {'w': '5', 'old': 'x', 'h': '4'},
+        'B': {'w': '2'},
+      });
+      expect(c.isDirty, isFalse);
+      expect(remembers, ['A']);
+      expect(File('$bracketJson.tmp').existsSync(), isFalse);
+    });
+
+    test('save with no set selected throws', () async {
+      await c.load();
+      expect(c.save, throwsStateError);
+      expect(File(bracketJson).existsSync(), isFalse);
+    });
+
+    test('saveAsNew validates and selects', () async {
+      writeSets({
+        'A': {'w': '1'},
+      });
+      await c.load();
+      c.setValue('w', 9);
+      expect(() => c.saveAsNew('A'), throwsArgumentError);
+      expect(() => c.saveAsNew('  '), throwsArgumentError);
+      expect(remembers, isEmpty);
+      c.saveAsNew(' Wide ');
+      expect(c.setNames, ['A', 'Wide']);
+      expect(c.selectedSet, 'Wide');
+      expect(c.isDirty, isFalse);
+      expect(remembers, ['Wide']);
+      expect(sets(), {
+        'A': {'w': '1'},
+        'Wide': {'w': '9', 'h': '4'},
+      });
+    });
+
+    test('saveAsNew without a sidecar creates it', () async {
+      await c.load();
+      c.saveAsNew('First');
+      expect(sets(), {
+        'First': {'w': '1', 'h': '4'},
+      });
+      expect(c.selectedSet, 'First');
+    });
+
+    test(
+      'rename keeps order and remembers; delete falls back to first',
+      () async {
+        writeSets({
+          'A': {'w': '1'},
+          'B': {'w': '2'},
+          'C': {'w': '3'},
+        });
+        remembered = 'B';
+        await c.load();
+        expect(() => c.renameSet('A'), throwsArgumentError);
+        expect(() => c.renameSet(' '), throwsArgumentError);
+        c.renameSet(' Wide ');
+        expect(c.setNames, ['A', 'Wide', 'C']);
+        expect(sets().keys, ['A', 'Wide', 'C']);
+        expect(c.selectedSet, 'Wide');
+        expect(remembers, ['Wide']);
+
+        c.setValue('w', 50);
+        c.deleteSet();
+        expect(sets().keys, ['A', 'C']);
+        expect(c.setNames, ['A', 'C']);
+        expect(c.selectedSet, 'A');
+        expect(c.values['w'], 1);
+        expect(c.isDirty, isFalse);
+        expect(remembers, ['Wide', 'A']);
+
+        c.deleteSet();
+        c.deleteSet();
+        expect(c.setNames, isEmpty);
+        expect(c.selectedSet, isNull);
+        expect(c.values, {'w': 1, 'h': 4});
+        expect(remembers.last, isNull);
+        expect(c.deleteSet, throwsStateError);
+      },
+    );
+
+    test('selectSet loads values and remembers', () async {
+      writeSets({
+        'A': {'w': '1'},
+        'B': {'w': '2', 'h': '8'},
+      });
+      await c.load();
+      c.setValue('w', 30);
+      c.selectSet('B');
+      expect(c.selectedSet, 'B');
+      expect(c.values, {'w': 2, 'h': 8});
+      expect(c.isDirty, isFalse);
+      expect(remembers, ['B']);
+      expect(() => c.selectSet('nope'), throwsArgumentError);
+    });
+
+    test(
+      'exportStl names <stem>-<set>.stl and saves first when dirty',
+      () async {
+        writeSets({
+          'A': {'w': '1'},
+          'Wide': {'w': '2'},
+        });
+        remembered = 'Wide';
+        await c.load();
+        c.setValue('w', 60);
+        await c.exportStl();
+        expect(sets()['Wide'], {'w': '60', 'h': '4'});
+        expect(c.isDirty, isFalse);
+        expect(fake.valueCalls.single.values, {'w': '60', 'h': '4'});
+        final e = exports.single;
+        expect(p.basename(e.file), 'bracket-Wide.stl');
+        expect(e.dir, dir.path);
+        expect(p.basename(p.dirname(p.dirname(e.file))), 'out');
+        expect(
+          p.dirname(p.dirname(p.dirname(e.file))),
+          p.join(dir.path, 'gen'),
+        );
+      },
+    );
+
+    test('exportStl renders again when the last generate is stale', () async {
+      writeSets({
+        'A': {'w': '1'},
+      });
+      await c.load();
+      await c.generate();
+      expect(fake.valueCalls.last.values['w'], '1');
+      c.setValue('w', 2);
+      await c.exportStl();
+      expect(fake.valueCalls, hasLength(2));
+      expect(fake.valueCalls.last.values['w'], '2');
+      expect(exports, hasLength(1));
+    });
+
+    test('exportStl reuses an up-to-date generate', () async {
+      writeSets({
+        'A': {'w': '1'},
+      });
+      await c.load();
+      c.setValue('w', 2);
+      await c.generate();
+      await c.exportStl();
+      expect(fake.valueCalls, hasLength(1));
+      expect(sets()['A'], {'w': '2', 'h': '4'});
+      expect(exports, hasLength(1));
+    });
+
+    test('exportStl exports nothing when the render fails', () async {
+      writeSets({
+        'A': {'w': '1'},
+      });
+      await c.load();
+      fake.valueResult = ScadError('boom');
+      await c.exportStl();
+      expect(c.status, CustomizeStatus.failed);
+      expect(exports, isEmpty);
+    });
+
+    test('exportStl with an unparsable sidecar exports <stem>.stl and writes '
+        'nothing', () async {
+      File(bracketJson).writeAsStringSync('{bad');
+      await c.load();
+      c.setValue('w', 5);
+      await c.exportStl();
+      expect(p.basename(exports.single.file), 'bracket.stl');
+      expect(File(bracketJson).readAsStringSync(), '{bad');
+      expect(c.sidecarError, isNotNull);
+      expect(fake.valueCalls.single.values['w'], '5');
+    });
+
+    test('exportStl with no set throws StateError', () async {
+      await c.load();
+      await expectLater(c.exportStl(), throwsStateError);
+      expect(exports, isEmpty);
+      expect(fake.valueCalls, isEmpty);
+    });
+
+    test(
+      'external change while dirty keeps edits, refreshes baseline',
+      () async {
+        writeSets({
+          'A': {'w': '2'},
+        });
+        await c.ensureLoaded();
+        c.setValue('w', 9);
+        writeSets({
+          'A': {'w': '3'},
+          'N': {'w': '4'},
+        });
+        await c.ensureLoaded();
+        expect(c.values['w'], 9);
+        expect(c.isDirty, isTrue);
+        expect(c.setNames, ['A', 'N']);
+        c.resetToOriginal();
+        expect(c.values['w'], 1);
+        expect(c.isDirty, isTrue);
+        c.setValue('w', 3);
+        expect(c.isDirty, isFalse); // the baseline is the re-read set
+        c.setValue('w', 8);
+        c.selectSet('A');
+        expect(c.values['w'], 3);
+      },
+    );
+
+    test('external change without edits follows the set', () async {
+      writeSets({
+        'A': {'w': '2'},
+      });
+      await c.ensureLoaded();
+      writeSets({
+        'A': {'w': '3'},
+      });
+      await c.ensureLoaded();
+      expect(c.values['w'], 3);
+      expect(c.isDirty, isFalse);
+    });
+
+    test('external delete of the selected set while dirty keeps edits on the '
+        'effective set', () async {
+      writeSets({
+        'A': {'w': '3'},
+        'B': {'w': '2'},
+      });
+      remembered = 'B';
+      await c.ensureLoaded();
+      expect(c.selectedSet, 'B');
+      c.setValue('w', 9);
+      writeSets({
+        'A': {'w': '3'},
+      });
+      await c.ensureLoaded();
+      expect(c.selectedSet, 'A');
+      expect(c.setNames, ['A']);
+      expect(c.values['w'], 9);
+      expect(c.isDirty, isTrue);
+      c.save();
+      expect(sets(), {
+        'A': {'w': '9', 'h': '4'},
+      });
+    });
+
+    test(
+      'missing param in a set compares against the declared default',
+      () async {
+        writeSets({
+          'A': {'w': '1'},
+        });
+        await c.load();
+        expect(c.values['h'], 4);
+        expect(c.isDirty, isFalse);
+        c.setValue('h', 5);
+        expect(c.isDirty, isTrue);
+        c.setValue('h', 4.0);
+        expect(c.isDirty, isFalse); // compared encoded
+      },
+    );
   });
 }

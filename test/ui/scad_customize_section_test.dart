@@ -37,7 +37,8 @@ void main() {
       scadPath: scad,
       renderer: renderer,
       copyInto: (f, d) async => copied.add(f),
-      refreshFolder: (_) {},
+      rememberedSet: () => null,
+      remember: (_) {},
     );
     await c.load();
   });
@@ -87,7 +88,8 @@ void main() {
         scadPath: path,
         renderer: renderer,
         copyInto: (f, d) async {},
-        refreshFolder: (_) {},
+        rememberedSet: () => null,
+        remember: (_) {},
       );
       await d.load();
       return d;
@@ -139,23 +141,13 @@ void main() {
     expect(c.values['width'], 30);
   });
 
-  testWidgets('Save to project is disabled before Generate, enabled after', (
-    t,
-  ) async {
+  testWidgets('Export STL renders and copies the selected set', (t) async {
     File('${tmp.path}/gen.stl').writeAsStringSync('solid x');
+    File('${tmp.path}/part.json')
+        .writeAsStringSync('{"parameterSets":{"Wide":{"width":"30"}}}');
+    await t.runAsync(c.load);
     renderer.valueResult = ScadOk('${tmp.path}/gen.stl');
     await pumpSection(t);
-    expect(
-      t.widget<ButtonStyleButton>(key('customize-save')).onPressed,
-      isNull,
-    );
-    await t.tap(key('customize-generate'));
-    await t.pump();
-    await t.pump();
-    expect(
-      t.widget<ButtonStyleButton>(key('customize-save')).onPressed,
-      isNotNull,
-    );
     await t.tap(key('customize-save'));
     // The staging copy is real (async) file IO.
     for (var i = 0; i < 50 && copied.isEmpty; i++) {
@@ -164,7 +156,17 @@ void main() {
       );
       await t.pump();
     }
-    expect(copied, hasLength(1));
+    expect(renderer.valueCalls.single.values['width'], '30');
+    expect(copied.single, endsWith('/part-Wide.stl'));
+  });
+
+  testWidgets('Export STL without a set shows the error', (t) async {
+    await pumpSection(t);
+    await t.tap(key('customize-save'));
+    await t.pump();
+    await t.pump();
+    expect(find.byType(SnackBar), findsOneWidget);
+    expect(copied, isEmpty);
   });
 
   testWidgets('Cancel is visible only while rendering', (t) async {
@@ -180,15 +182,13 @@ void main() {
     expect(key('customize-cancel'), findsNothing);
   });
 
-  testWidgets('a sidecar error disables Save as default and shows a warning', (
-    t,
-  ) async {
+  testWidgets('a sidecar error shows a warning', (t) async {
     File('${tmp.path}/part.json').writeAsStringSync('{ not json');
     await t.runAsync(c.load);
     await pumpSection(t);
     expect(
-      t.widget<ButtonStyleButton>(key('customize-default')).onPressed,
-      isNull,
+      t.widget<ButtonStyleButton>(key('customize-save')).onPressed,
+      isNotNull,
     );
     expect(find.textContaining('Could not read part.json'), findsOneWidget);
   });
@@ -200,22 +200,6 @@ void main() {
     await t.pump();
     await t.pump();
     expect(find.widgetWithText(SelectableText, 'ERROR: boom'), findsOneWidget);
-  });
-
-  testWidgets('Save as default writes the sidecar; failure is shown', (
-    t,
-  ) async {
-    await pumpSection(t);
-    await t.tap(key('customize-default'));
-    await t.pump();
-    expect(File('${tmp.path}/part.json').existsSync(), isTrue);
-    // Make the write fail: the sidecar path becomes a directory.
-    File('${tmp.path}/part.json').deleteSync();
-    Directory('${tmp.path}/part.json').createSync();
-    await t.tap(key('customize-default'));
-    await t.pump();
-    await t.pump();
-    expect(find.byType(SnackBar), findsOneWidget);
   });
 
   testWidgets('Reset to original restores the file values', (t) async {

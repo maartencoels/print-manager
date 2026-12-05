@@ -61,18 +61,24 @@ void main() {
     await support.delete(recursive: true);
   });
 
-  test('saveToProject copies into the root and the index shows it', () async {
+  test('exportStl copies <stem>-<set>.stl into the root and the index shows '
+      'it', () async {
     final scad = '$r/box/box.scad';
+    File('$r/box/box.json').writeAsStringSync(
+      '{"fileFormatVersion":"1","parameterSets":{"Wide":{"width":"100"}}}',
+    );
     final c = state.customizerFor(scad);
     await c.ensureLoaded();
+    expect(c.selectedSet, 'Wide');
     c.setValue('width', 120);
-    await c.generate();
-    await c.saveToProject();
+    await c.exportStl();
 
-    final saved = '$r/box/box (width=120).stl';
+    final saved = '$r/box/box-Wide.stl';
     expect(File(saved).readAsBytesSync(), binaryStl(unitTetra));
     expect(db.get(saved)?.kind, FileKind.stl);
     expect(state.lastError, isNull);
+    expect(state.rememberedScadSet(scad), 'Wide');
+    expect(File('$r/box/box.json').readAsStringSync(), contains('"120"'));
     // The original and the cached render are untouched.
     expect(File(scad).existsSync(), isTrue);
     expect(File('${cache.path}/generated/1-0.stl').existsSync(), isTrue);
