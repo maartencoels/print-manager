@@ -209,11 +209,13 @@ class OpenScadRenderer implements ScadRenderService {
     final out = p.join(_cacheDir, 'default', '$key.stl');
     if (_isValidStl(out)) return ScadOk(out);
     // Duplicate requests for the same key share one render.
-    return _inFlight[key] ??= _renderDefaultUncached(scadPath, out, timeout, remembered)
-        .whenComplete(() {
-          // Block body: returning the removed future would make it await itself.
-          _inFlight.remove(key);
-        });
+    return _inFlight[key] ??=
+        _renderDefaultUncached(scadPath, out, timeout, remembered).whenComplete(
+          () {
+            // Block body: returning the removed future would make it await itself.
+            _inFlight.remove(key);
+          },
+        );
   }
 
   Future<ScadResult> _renderDefaultUncached(

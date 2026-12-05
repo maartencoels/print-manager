@@ -180,10 +180,9 @@ class IndexDb {
 
   /// The parameter set last selected for the `.scad` at [path], if any.
   String? scadSet(String path) {
-    final rows = _db.select(
-      'SELECT set_name FROM scad_sets WHERE path = ?',
-      [path],
-    );
+    final rows = _db.select('SELECT set_name FROM scad_sets WHERE path = ?', [
+      path,
+    ]);
     return rows.isEmpty ? null : rows.first['set_name'] as String;
   }
 

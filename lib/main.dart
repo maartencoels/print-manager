@@ -129,7 +129,10 @@ class _PrintBrowserAppState extends State<PrintBrowserApp> {
           root: root,
           loadAsset: (a) async =>
               (await rootBundle.load(a)).buffer.asUint8List(),
-          scadMesh: (p) async => switch (await widget.scad.renderDefault(p, remembered: widget.state.rememberedScadSet(p))) {
+          scadMesh: (p) async => switch (await widget.scad.renderDefault(
+            p,
+            remembered: widget.state.rememberedScadSet(p),
+          )) {
             ScadOk(:final stlPath) => stlPath,
             _ => null,
           },
