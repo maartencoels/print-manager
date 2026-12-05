@@ -9,6 +9,7 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:print_browser/scad/scad_params.dart';
 
+// Removed in Task 4 of the named-sets plan.
 const defaultSetName = 'Default', lastUsedSetName = 'Last used';
 
 /// The sidecar next to [scadPath]: same directory and name, `.json`.
@@ -19,11 +20,22 @@ String sidecarPathFor(String scadPath) {
   return '$base.json';
 }
 
+/// The set a scad renders with: [remembered] if it exists in [sets], else the
+/// first set in file order, else null.
+String? effectiveSetName(ParamSets? sets, String? remembered) {
+  if (sets == null) return null;
+  final names = sets.names;
+  if (names.isEmpty) return null;
+  return remembered != null && names.contains(remembered)
+      ? remembered
+      : names.first;
+}
+
 /// Cache key part for what a scad's default render reads from its sidecar:
-/// a stable hash of the "Default" set (so writing "Last used" leaves it
-/// unchanged), the sidecar's mtime in ms when it is unparsable, and 0 when it
-/// is missing or has no "Default" set.
-int sidecarStamp(String scadPath) {
+/// a stable hash of the effective set's name and values (so writing other sets
+/// leaves it unchanged), the sidecar's mtime in ms when it is unparsable, and 0
+/// when it is missing or has no sets.
+int sidecarStamp(String scadPath, {String? remembered}) {
   final file = File(sidecarPathFor(scadPath));
   try {
     if (file.statSync().type != FileSystemEntityType.file) return 0;
@@ -35,11 +47,15 @@ int sidecarStamp(String scadPath) {
       // UTF-8: unparsable either way.
       return file.lastModifiedSync().millisecondsSinceEpoch;
     }
-    final defaults = sets?.set(defaultSetName);
-    if (defaults == null) return 0;
-    final keys = defaults.keys.toList()..sort();
+    final name = effectiveSetName(sets, remembered);
+    if (name == null) return 0;
+    final values = sets!.set(name) ?? const <String, String>{};
+    final keys = values.keys.toList()..sort();
     final canonical = jsonEncode([
-      for (final k in keys) [k, defaults[k]],
+      name,
+      [
+        for (final k in keys) [k, values[k]],
+      ],
     ]);
     final digest = sha1.convert(utf8.encode(canonical)).bytes;
     // 48 bits: a positive int that is exact on every platform.
@@ -86,6 +102,9 @@ class ParamSets {
     return ParamSets._(decoded);
   }
 
+  /// Set names in file order.
+  List<String> get names => _sets.keys.toList();
+
   Map<String, String>? set(String name) {
     final s = _sets[name];
     if (s is! Map) return null;
@@ -95,8 +114,20 @@ class ParamSets {
     };
   }
 
+  /// Replaces an existing set in place, or appends a new one.
   void put(String name, Map<String, String> values) {
     _sets[name] = Map<String, String>.of(values);
+  }
+
+  void remove(String name) => _sets.remove(name);
+
+  /// Renames [from] to [to], keeping its position in the order.
+  void rename(String from, String to) {
+    final old = Map<String, dynamic>.of(_sets);
+    if (!old.containsKey(from)) return;
+    _doc['parameterSets'] = <String, dynamic>{
+      for (final e in old.entries) (e.key == from ? to : e.key): e.value,
+    };
   }
 
   /// Atomic: writes `<path>.tmp` beside the target, then renames over it.
@@ -141,6 +172,20 @@ Object decodeScadValue(String s, ScadParam p) {
   return s;
 }
 
+/// [params] decoded from [set]; a param missing from it gets its default.
+Map<String, Object> valuesFor(
+  List<ScadParam> params,
+  Map<String, String>? set,
+) {
+  return {
+    for (final p in params)
+      p.name: set?[p.name] == null
+          ? p.defaultValue
+          : decodeScadValue(set![p.name]!, p),
+  };
+}
+
+// Removed in Task 4 of the named-sets plan.
 Map<String, Object> effectiveValues(
   List<ScadParam> params,
   ParamSets? sets, {
@@ -161,4 +206,48 @@ Map<String, Object> effectiveValues(
         return v;
       }(),
   };
+}
+
+/// Why [name] cannot be a new set name next to [existing], or null if it can.
+String? setNameError(String name, Iterable<String> existing) {
+  final t = name.trim();
+  if (t.isEmpty) return 'Enter a name';
+  if (existing.contains(t)) return 'A set named "$t" already exists';
+  return null;
+}
+
+/// [s] made safe as part of a file name: `/` and `:` become `-`, control
+/// characters are dropped.
+String cleanFileNamePart(String s) => s
+    .replaceAll(RegExp(r'[/:]'), '-')
+    .replaceAll(RegExp(r'[\u0000-\u001F\u007F]'), '');
+
+int utf8Length(String s) => utf8.encode(s).length;
+
+/// [s] cut to at most [max] UTF-8 bytes, never inside a character.
+String trimToBytes(String s, int max) {
+  final b = StringBuffer();
+  var n = 0;
+  for (final r in s.runes) {
+    final c = String.fromCharCode(r);
+    n += utf8Length(c);
+    if (n > max) break;
+    b.write(c);
+  }
+  return b.toString();
+}
+
+/// `<stem>-<setName>.stl`, or `<stem>.stl` without a set; at most 200 UTF-8
+/// bytes, the set-name part is trimmed first.
+String exportFileName(String scadName, String? setName) {
+  const maxBytes = 200, ext = '.stl';
+  var stem = scadName.toLowerCase().endsWith('.scad')
+      ? scadName.substring(0, scadName.length - 5)
+      : scadName;
+  stem = cleanFileNamePart(stem);
+  if (setName == null) return '${trimToBytes(stem, maxBytes - 4)}$ext';
+  final room = maxBytes - utf8Length(stem) - 1 - utf8Length(ext);
+  if (room <= 0) return '${trimToBytes(stem, maxBytes - 4)}$ext';
+  final part = trimToBytes(cleanFileNamePart(setName.trim()), room).trim();
+  return part.isEmpty ? '$stem$ext' : '$stem-$part$ext';
 }

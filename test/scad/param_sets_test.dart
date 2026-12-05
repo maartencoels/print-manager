@@ -100,30 +100,61 @@ void main() {
     expect(decodeScadValue('3', _p('v', [1, 2], ParamWidget.vector)), [1, 2]);
   });
 
-  test('effectiveValues precedence', () {
+  ParamSets setsOf(Map<String, Map<String, String>> m) {
+    final s = ParamSets();
+    m.forEach(s.put);
+    return s;
+  }
+
+  test('names in file order; rename keeps position; remove drops; put keeps '
+      'position', () {
+    final path = '${dir.path}/o.json';
+    setsOf({
+      'A': {'a': '1'},
+      'B': {'a': '2'},
+      'C': {'a': '3'},
+    }).write(path);
+    final s = ParamSets.read(path)!..rename('B', 'Z');
+    s.write(path);
+    var back = ParamSets.read(path)!;
+    expect(back.names, ['A', 'Z', 'C']);
+    expect(back.set('Z'), {'a': '2'});
+    back
+      ..remove('A')
+      ..write(path);
+    back = ParamSets.read(path)!;
+    expect(back.names, ['Z', 'C']);
+    back
+      ..put('Z', {'a': '9'})
+      ..write(path);
+    back = ParamSets.read(path)!;
+    expect(back.names, ['Z', 'C']);
+    expect(back.set('Z'), {'a': '9'});
+    back.put('N', {});
+    expect(back.names, ['Z', 'C', 'N']);
+  });
+
+  test('effectiveSetName', () {
+    final ab = setsOf({'A': {}, 'B': {}});
+    expect(effectiveSetName(ab, 'B'), 'B');
+    expect(effectiveSetName(ab, 'gone'), 'A');
+    expect(effectiveSetName(ab, null), 'A');
+    expect(effectiveSetName(ParamSets(), 'x'), isNull);
+    expect(effectiveSetName(null, 'x'), isNull);
+  });
+
+  test('valuesFor fills missing params with defaults', () {
     final params = [
       _p('a', 1, ParamWidget.number),
       _p('b', 2, ParamWidget.number),
-      _p('c', 3, ParamWidget.number),
+      _p('s', 'x', ParamWidget.text),
     ];
-    final sets = ParamSets()
-      ..put(defaultSetName, {'b': '20', 'c': '30', 'zzz': '1'})
-      ..put(lastUsedSetName, {'c': '300'});
-    expect(effectiveValues(params, sets, preferLastUsed: true), {
-      'a': 1,
-      'b': 20,
-      'c': 300,
-    });
-    expect(effectiveValues(params, sets, preferLastUsed: false), {
-      'a': 1,
-      'b': 20,
-      'c': 30,
-    });
-    expect(effectiveValues(params, null, preferLastUsed: true), {
-      'a': 1,
+    expect(valuesFor(params, {'a': '5', 'zzz': '1'}), {
+      'a': 5,
       'b': 2,
-      'c': 3,
+      's': 'x',
     });
+    expect(valuesFor(params, null), {'a': 1, 'b': 2, 's': 'x'});
   });
 
   group('sidecarStamp', () {
@@ -133,55 +164,47 @@ void main() {
       sidecar = '${dir.path}/m.json';
     });
 
-    void writeDoc(Map<String, Object> sets, {Map<String, Object>? extra}) =>
-        File(sidecar).writeAsStringSync(
-          jsonEncode({
-            'fileFormatVersion': '1',
-            ...?extra,
-            'parameterSets': sets,
-          }),
-        );
+    void writeDoc(Map<String, Object> sets) => File(sidecar).writeAsStringSync(
+      jsonEncode({'fileFormatVersion': '1', 'parameterSets': sets}),
+    );
 
-    test('is 0 when missing or without a Default set', () {
+    test('is 0 when there is no sidecar or no set', () {
       expect(sidecarStamp(scad), 0);
-      writeDoc({
-        lastUsedSetName: {'a': '1'},
-      });
+      writeDoc({});
       expect(sidecarStamp(scad), 0);
     });
 
-    test('writing Last used leaves it unchanged', () {
+    test('ignores sets that are not effective', () {
       writeDoc({
-        defaultSetName: {'a': '1', 'b': 'x'},
+        'A': {'a': '1'},
+        'B': {'a': '1'},
       });
       final before = sidecarStamp(scad);
       expect(before, isNot(0));
-      ParamSets.read(sidecar)!
-        ..put(lastUsedSetName, {'a': '7'})
-        ..write(sidecar);
-      File(sidecar)
-          .setLastModifiedSync(DateTime.now().add(const Duration(minutes: 1)));
-      expect(sidecarStamp(scad), before);
-      // Key order, other keys and formatting do not matter either.
-      writeDoc(
-        {
-          lastUsedSetName: {'a': '8'},
-          defaultSetName: {'b': 'x', 'a': '1'},
-        },
-        extra: {'other': true},
-      );
-      expect(sidecarStamp(scad), before);
-    });
-
-    test('changing Default changes it', () {
       writeDoc({
-        defaultSetName: {'a': '1'},
+        'A': {'a': '1'},
+        'B': {'a': '2'},
       });
-      final before = sidecarStamp(scad);
+      expect(sidecarStamp(scad), before);
       writeDoc({
-        defaultSetName: {'a': '2'},
+        'A': {'a': '2'},
+        'B': {'a': '2'},
       });
       expect(sidecarStamp(scad), isNot(before));
+    });
+
+    test('remembered set changes it, as does renaming the effective set', () {
+      writeDoc({
+        'A': {'a': '1'},
+        'B': {'a': '1'},
+      });
+      final plain = sidecarStamp(scad);
+      expect(sidecarStamp(scad, remembered: 'B'), isNot(plain));
+      writeDoc({
+        'A2': {'a': '1'},
+        'B': {'a': '1'},
+      });
+      expect(sidecarStamp(scad), isNot(plain));
     });
 
     test('is the mtime when unparsable', () {
@@ -189,6 +212,35 @@ void main() {
       final t = DateTime.fromMillisecondsSinceEpoch(1700000000000);
       File(sidecar).setLastModifiedSync(t);
       expect(sidecarStamp(scad), t.millisecondsSinceEpoch);
+    });
+  });
+
+  test('setNameError', () {
+    expect(setNameError('', []), 'Enter a name');
+    expect(setNameError('  ', []), 'Enter a name');
+    expect(setNameError(' A ', ['A']), 'A set named "A" already exists');
+    expect(setNameError('a', ['A']), isNull);
+  });
+
+  group('exportFileName', () {
+    test('basic', () {
+      expect(exportFileName('bracket.scad', 'Wide'), 'bracket-Wide.stl');
+      expect(exportFileName('bracket.scad', null), 'bracket.stl');
+      expect(exportFileName('b.scad', 'x/y:z'), 'b-x-y-z.stl');
+    });
+
+    test('long set name is cut to 200 bytes', () {
+      final n = exportFileName('bracket.scad', 'x' * 300);
+      expect(n, startsWith('bracket-'));
+      expect(n, endsWith('.stl'));
+      expect(utf8.encode(n).length, lessThanOrEqualTo(200));
+    });
+
+    test('never cuts inside a character', () {
+      final n = exportFileName('bracket.scad', '日' * 100);
+      expect(utf8.encode(n).length, lessThanOrEqualTo(200));
+      expect(n, isNot(contains('�')));
+      expect(n.substring(8, n.length - 4), '日' * ((200 - 12) ~/ 3));
     });
   });
 }

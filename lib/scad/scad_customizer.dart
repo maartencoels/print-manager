@@ -4,7 +4,6 @@ library;
 
 // ignore_for_file: prefer_initializing_formals
 
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -256,24 +255,6 @@ String _fmt(Object v) => v is List
     ? '[${v.map((e) => encodeScadValue(e as Object)).join(',')}]'
     : encodeScadValue(v);
 
-String _clean(String s) => s
-    .replaceAll(RegExp(r'[/:]'), '-')
-    .replaceAll(RegExp(r'[\u0000-\u001F\u007F]'), '');
-
-int _bytes(String s) => utf8.encode(s).length;
-
-String _trimBytes(String s, int max) {
-  final b = StringBuffer();
-  var n = 0;
-  for (final r in s.runes) {
-    final c = String.fromCharCode(r);
-    n += _bytes(c);
-    if (n > max) break;
-    b.write(c);
-  }
-  return b.toString();
-}
-
 /// `<stem> (<p>=<v>, ...).stl` over parameters that differ from their
 /// default; at most 200 UTF-8 bytes.
 String outputFileName(
@@ -285,22 +266,22 @@ String outputFileName(
   var stem = scadName.toLowerCase().endsWith('.scad')
       ? scadName.substring(0, scadName.length - 5)
       : scadName;
-  stem = _clean(stem);
+  stem = cleanFileNamePart(stem);
   final items = <String>[
     for (final q in params)
       if (values[q.name] != null &&
           _fmt(values[q.name]!) != _fmt(q.defaultValue))
-        _clean('${q.name}=${_fmt(values[q.name]!)}'),
+        cleanFileNamePart('${q.name}=${_fmt(values[q.name]!)}'),
   ];
-  if (items.isEmpty) return '${_trimBytes(stem, maxBytes - 4)}.stl';
+  if (items.isEmpty) return '${trimToBytes(stem, maxBytes - 4)}.stl';
   final full = '$stem (${items.join(', ')}).stl';
-  if (_bytes(full) <= maxBytes) return full;
+  if (utf8Length(full) <= maxBytes) return full;
   // Drop trailing items, ending with an ellipsis.
   for (var n = items.length - 1; n >= 1; n--) {
     final name = '$stem (${items.take(n).join(', ')}, …).stl';
-    if (_bytes(name) <= maxBytes) return name;
+    if (utf8Length(name) <= maxBytes) return name;
   }
   final name = '$stem (…).stl';
-  if (_bytes(name) <= maxBytes) return name;
-  return '${_trimBytes(stem, maxBytes - _bytes(' (…).stl'))} (…).stl';
+  if (utf8Length(name) <= maxBytes) return name;
+  return '${trimToBytes(stem, maxBytes - utf8Length(' (…).stl'))} (…).stl';
 }

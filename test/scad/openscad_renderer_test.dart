@@ -142,10 +142,11 @@ $body
     ParamSets()
       ..put('Other', {'w': '1'})
       ..write(sidecarPathFor(scad));
-    // Without a Default set the render is the same as without a sidecar, so
-    // the cached one is reused.
+    // Interim (named-sets Task 1): any first set is now effective, so the
+    // stamp changes and it re-renders, still without -P until Task 3.
+    File(log).writeAsStringSync('');
     await r.renderDefault(scad);
-    expect(File(log).existsSync(), isFalse);
+    expect(File(log).readAsStringSync(), isNot(contains('-P')));
     ParamSets()
       ..put(defaultSetName, {'w': '1'})
       ..write(sidecarPathFor(scad));
