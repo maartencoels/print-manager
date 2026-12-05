@@ -125,6 +125,9 @@ class ParamSets {
   void rename(String from, String to) {
     final old = Map<String, dynamic>.of(_sets);
     if (!old.containsKey(from)) return;
+    if (to != from && old.containsKey(to)) {
+      throw ArgumentError.value(to, 'to', 'A set with this name exists');
+    }
     _doc['parameterSets'] = <String, dynamic>{
       for (final e in old.entries) (e.key == from ? to : e.key): e.value,
     };

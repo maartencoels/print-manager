@@ -134,6 +134,18 @@ void main() {
     expect(back.names, ['Z', 'C', 'N']);
   });
 
+  test('rename onto an existing name throws and changes nothing', () {
+    final s = setsOf({
+      'A': {'a': '1'},
+      'B': {'a': '2'},
+    });
+    expect(() => s.rename('A', 'B'), throwsArgumentError);
+    expect(s.names, ['A', 'B']);
+    expect(s.set('B'), {'a': '2'});
+    s.rename('A', 'A');
+    expect(s.names, ['A', 'B']);
+  });
+
   test('effectiveSetName', () {
     final ab = setsOf({'A': {}, 'B': {}});
     expect(effectiveSetName(ab, 'B'), 'B');
@@ -205,6 +217,16 @@ void main() {
         'B': {'a': '1'},
       });
       expect(sidecarStamp(scad), isNot(plain));
+    });
+
+    test('a remembered set that is gone falls back to the first set', () {
+      writeDoc({
+        'A': {'a': '1'},
+        'B': {'a': '2'},
+      });
+      final plain = sidecarStamp(scad);
+      expect(sidecarStamp(scad, remembered: 'gone'), plain);
+      expect(sidecarStamp(scad, remembered: 'A'), plain);
     });
 
     test('is the mtime when unparsable', () {
