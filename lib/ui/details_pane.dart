@@ -99,11 +99,15 @@ class _DetailsPaneState extends State<DetailsPane> {
             state.scad?.available != true) {
           return list;
         }
-        return Column(
-          children: [
-            Expanded(child: list),
-            _controlsBar(entry),
-          ],
+        return _ScadPane(
+          key: ValueKey('scad-pane:${entry.path}'),
+          customizer: state.customizerFor(entry.path),
+          child: Column(
+            children: [
+              Expanded(child: list),
+              _controlsBar(entry),
+            ],
+          ),
         );
       },
     );
@@ -503,9 +507,10 @@ class _DetailsPaneState extends State<DetailsPane> {
   }
 }
 
-/// The Customize form for the selected `.scad` (only when it is a model, i.e.
-/// it rendered to geometry). Stops its render when the pane stops showing
-/// this file.
+/// The Customize fields for the selected `.scad` (only when it is a model,
+/// i.e. it rendered to geometry). Loading and cancelling belong to
+/// [_ScadPane]: this sits in the lazy list and may be dropped while the
+/// pinned controls stay.
 class _ScadBody extends StatefulWidget {
   const _ScadBody({super.key, required this.state, required this.entry});
 
@@ -540,12 +545,6 @@ class _ScadBodyState extends State<_ScadBody> {
             if (mounted && r is ScadError) setState(() => _indexError = r.log);
           }, onError: (_) {});
     }
-  }
-
-  @override
-  void dispose() {
-    _customizer.cancel();
-    super.dispose();
   }
 
   @override
@@ -598,4 +597,34 @@ class _ScadBodyState extends State<_ScadBody> {
       ),
     ),
   );
+}
+
+/// Wraps the details of a customizable `.scad` (list plus pinned controls):
+/// loads its form even if the list never builds the fields, and stops its
+/// render when the pane stops showing this file.
+class _ScadPane extends StatefulWidget {
+  const _ScadPane({super.key, required this.customizer, required this.child});
+
+  final ScadCustomizer customizer;
+  final Widget child;
+
+  @override
+  State<_ScadPane> createState() => _ScadPaneState();
+}
+
+class _ScadPaneState extends State<_ScadPane> {
+  @override
+  void initState() {
+    super.initState();
+    widget.customizer.ensureLoaded().ignore();
+  }
+
+  @override
+  void dispose() {
+    widget.customizer.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }

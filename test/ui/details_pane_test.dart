@@ -556,6 +556,28 @@ void main() {
       expect(state.customizerFor('$root/p.scad').status, CustomizeStatus.idle);
     });
 
+    testWidgets('a short pane keeps a running render and the controls', (
+      t,
+    ) async {
+      final r = useScad();
+      r.valueHolds.add(Completer<void>());
+      await t.runAsync(() => state.chooseRoot(root));
+      await addScad('p.scad', thumb: '$root/none.png');
+      await pumpPane(t, 'p.scad');
+      await t.tap(generate);
+      await t.pump();
+      // So short that the form scrolls out of the list's build range.
+      t.view.physicalSize = const Size(400, 340);
+      await t.pump();
+      expect(find.byKey(const ValueKey('param-width')), findsNothing);
+      expect(r.valueCalls.single.cancel!.isCancelled, isFalse);
+      expect(
+        state.customizerFor('$root/p.scad').status,
+        CustomizeStatus.rendering,
+      );
+      expect(bar, findsOneWidget);
+    });
+
     testWidgets('unmounting the pane cancels a running render', (t) async {
       final r = useScad();
       r.valueHolds.add(Completer<void>());
