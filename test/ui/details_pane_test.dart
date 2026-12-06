@@ -367,6 +367,59 @@ void main() {
   group('scad', () {
     final source = find.byKey(const ValueKey('scad-source'));
     final generate = find.byKey(const ValueKey('customize-generate'));
+    final bar = find.byKey(const ValueKey('customize-bar'));
+
+    Future<void> pumpManyParams(WidgetTester t) async {
+      useScad();
+      await t.runAsync(() => state.chooseRoot(root));
+      final src = [for (var i = 0; i < 40; i++) 'p$i = $i; // [0:100]']
+          .join('\n');
+      await addScad('p.scad', thumb: '$root/none.png', src: '$src\ncube(1);\n');
+      await pumpPane(t, 'p.scad'); // 400 x 1400
+    }
+
+    testWidgets('controls stay on screen with many parameters', (t) async {
+      await pumpManyParams(t);
+      expect(bar, findsOneWidget);
+      expect(generate.hitTestable(), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('customize-export')).hitTestable(),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('customize-set-picker')).hitTestable(),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('param-p39')).hitTestable(),
+        findsNothing,
+      );
+      // The bar sits at the bottom of the pane.
+      expect(
+        t.getBottomLeft(bar).dy,
+        t.getBottomLeft(find.byType(DetailsPane)).dy,
+      );
+    });
+
+    testWidgets('a narrow pane wraps the bar without overflow', (t) async {
+      await pumpManyParams(t);
+      t.view.physicalSize = const Size(300, 1400);
+      await t.pump();
+      expect(t.takeException(), isNull);
+      expect(generate.hitTestable(), findsOneWidget);
+    });
+
+    testWidgets('selecting another file removes the bar', (t) async {
+      useScad();
+      await t.runAsync(() => state.chooseRoot(root));
+      await addScad('p.scad', thumb: '$root/none.png');
+      await pumpPane(t, 'p.scad');
+      expect(bar, findsOneWidget);
+      state.select('$root/loose.stl');
+      await t.pump();
+      expect(bar, findsNothing);
+      expect(find.byKey(const ValueKey('details-list')), findsOneWidget);
+    });
 
     testWidgets('without a thumbnail shows the source card and no form', (
       t,
@@ -384,6 +437,7 @@ void main() {
         '$root/p.scad',
       ]); // error lookup on selection
       expect(scadIndexer.calls, isNot(contains('requeue:$root/p.scad')));
+      expect(bar, findsNothing);
     });
 
     testWidgets('with a thumbnail shows the model preview and the form', (
@@ -446,6 +500,7 @@ void main() {
       await pumpPane(t, 'p.scad');
       expect(find.textContaining('Could not read p.scad'), findsOneWidget);
       expect(generate, findsNothing);
+      expect(bar, findsNothing);
     });
 
     testWidgets('a failed index render shows its error', (t) async {
@@ -466,6 +521,7 @@ void main() {
       expect(find.text(openScadMissingMessage), findsOneWidget);
       expect(generate, findsNothing);
       expect(r.calls, isEmpty);
+      expect(bar, findsNothing);
     });
 
     testWidgets('no parameters shows no form', (t) async {
@@ -478,6 +534,7 @@ void main() {
       );
       await pumpPane(t, 'lib.scad');
       expect(generate, findsNothing);
+      expect(bar, findsNothing);
     });
 
     testWidgets('deselecting mid-render cancels it', (t) async {

@@ -78,7 +78,7 @@ class _DetailsPaneState extends State<DetailsPane> {
         if (entry == null) {
           return const Center(child: Text('Select a file or folder'));
         }
-        return ListView(
+        final list = ListView(
           key: const ValueKey('details-list'),
           padding: const EdgeInsets.all(12),
           children: [
@@ -92,6 +92,42 @@ class _DetailsPaneState extends State<DetailsPane> {
             ..._info(entry),
             const SizedBox(height: 8),
             ..._body(entry),
+          ],
+        );
+        if (entry.kind != FileKind.scad ||
+            !isModelEntry(entry) ||
+            state.scad?.available != true) {
+          return list;
+        }
+        return Column(
+          children: [
+            Expanded(child: list),
+            _controlsBar(entry),
+          ],
+        );
+      },
+    );
+  }
+
+  /// The Customize controls for [e], pinned under the scrolling details so
+  /// they stay in view with many parameters. Empty until the form has loaded.
+  Widget _controlsBar(EntryRecord e) {
+    final c = state.customizerFor(e.path);
+    return ListenableBuilder(
+      key: ValueKey('bar:${e.path}'),
+      listenable: c,
+      builder: (context, _) {
+        if (c.params.isEmpty) return const SizedBox.shrink();
+        return Column(
+          key: const ValueKey('customize-bar'),
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Divider(height: 1),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
+              child: ScadCustomizeControls(customizer: c),
+            ),
           ],
         );
       },
@@ -532,7 +568,7 @@ class _ScadBodyState extends State<_ScadBody> {
                 if (c.params.isNotEmpty) {
                   // A plain "OpenSCAD source" card has no form.
                   return isModelEntry(widget.entry)
-                      ? ScadCustomizeSection(customizer: c)
+                      ? ScadCustomizeFields(customizer: c)
                       : const SizedBox.shrink();
                 }
                 final loadError = c.status == CustomizeStatus.failed
