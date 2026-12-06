@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
@@ -99,14 +100,17 @@ class _DetailsPaneState extends State<DetailsPane> {
             state.scad?.available != true) {
           return list;
         }
+        final scad = entry;
         return _ScadPane(
           key: ValueKey('scad-pane:${entry.path}'),
           customizer: state.customizerFor(entry.path),
-          child: Column(
-            children: [
-              Expanded(child: list),
-              _controlsBar(entry),
-            ],
+          child: LayoutBuilder(
+            builder: (context, box) => Column(
+              children: [
+                Expanded(child: list),
+                _controlsBar(scad, maxHeight: box.maxHeight / 2),
+              ],
+            ),
           ),
         );
       },
@@ -115,7 +119,8 @@ class _DetailsPaneState extends State<DetailsPane> {
 
   /// The Customize controls for [e], pinned under the scrolling details so
   /// they stay in view with many parameters. Empty until the form has loaded.
-  Widget _controlsBar(EntryRecord e) {
+  /// At most [maxHeight] tall; the controls scroll inside when they don't fit.
+  Widget _controlsBar(EntryRecord e, {required double maxHeight}) {
     final c = state.customizerFor(e.path);
     return ListenableBuilder(
       key: ValueKey('bar:${e.path}'),
@@ -128,9 +133,14 @@ class _DetailsPaneState extends State<DetailsPane> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             const Divider(height: 1),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
-              child: ScadCustomizeControls(customizer: c),
+            ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: math.max(0, maxHeight - 1),
+              ),
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
+                child: ScadCustomizeControls(customizer: c),
+              ),
             ),
           ],
         );

@@ -578,6 +578,32 @@ void main() {
       expect(bar, findsOneWidget);
     });
 
+    testWidgets('a pane shorter than the controls caps the bar', (t) async {
+      final r = useScad();
+      r.valueHolds.add(Completer<void>());
+      await t.runAsync(() => state.chooseRoot(root));
+      await addScad('p.scad', thumb: '$root/none.png');
+      await pumpPane(t, 'p.scad');
+      await t.tap(generate); // rendering: the tallest set of controls
+      await t.pump();
+      t.view.physicalSize = const Size(300, 200);
+      await t.pump();
+      expect(t.takeException(), isNull);
+      expect(t.getSize(bar).height, lessThanOrEqualTo(100));
+      // The controls scroll inside the bar instead of spilling out.
+      await t.scrollUntilVisible(
+        find.byKey(const ValueKey('customize-reset')),
+        50,
+        scrollable: find
+            .descendant(of: bar, matching: find.byType(Scrollable))
+            .first,
+      );
+      expect(
+        find.byKey(const ValueKey('customize-reset')).hitTestable(),
+        findsOneWidget,
+      );
+    });
+
     testWidgets('unmounting the pane cancels a running render', (t) async {
       final r = useScad();
       r.valueHolds.add(Completer<void>());
