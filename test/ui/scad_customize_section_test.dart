@@ -56,7 +56,12 @@ void main() {
       MaterialApp(
         home: Scaffold(
           body: SingleChildScrollView(
-            child: ScadCustomizeSection(customizer: c),
+            child: Column(
+              children: [
+                ScadCustomizeFields(customizer: c),
+                ScadCustomizeControls(customizer: c),
+              ],
+            ),
           ),
         ),
       ),
@@ -100,7 +105,12 @@ void main() {
       MaterialApp(
         home: Scaffold(
           body: SingleChildScrollView(
-            child: ScadCustomizeSection(customizer: d),
+            child: Column(
+              children: [
+                ScadCustomizeFields(customizer: d),
+                ScadCustomizeControls(customizer: d),
+              ],
+            ),
           ),
         ),
       ),
@@ -360,6 +370,16 @@ void main() {
     await t.pump();
     await t.pump();
     expect(find.widgetWithText(SelectableText, 'ERROR: boom'), findsOneWidget);
+  });
+
+  testWidgets('a long render error is capped at 120 px', (t) async {
+    renderer.valueResult = ScadError(List.filled(200, 'ERROR line').join('\n'));
+    await pumpSection(t);
+    await t.tap(key('customize-generate'));
+    await t.pump();
+    await t.pump();
+    // 120 px box plus its 8 px top margin.
+    expect(t.getSize(key('customize-error')).height, lessThanOrEqualTo(128));
   });
 
   testWidgets('Reset to original restores the file values', (t) async {

@@ -6,10 +6,10 @@ import '../../scad/param_sets.dart';
 import '../../scad/scad_customizer.dart';
 import '../../scad/scad_params.dart';
 
-/// The Customize form for one `.scad`: a widget per parameter (grouped), the
-/// Generate / Save buttons and the render error.
-class ScadCustomizeSection extends StatelessWidget {
-  const ScadCustomizeSection({super.key, required this.customizer});
+/// The parameter fields of the Customize form for one `.scad`, grouped. They
+/// scroll with the details pane; [ScadCustomizeControls] is pinned under it.
+class ScadCustomizeFields extends StatelessWidget {
+  const ScadCustomizeFields({super.key, required this.customizer});
 
   final ScadCustomizer customizer;
 
@@ -17,26 +17,20 @@ class ScadCustomizeSection extends StatelessWidget {
   Widget build(BuildContext context) {
     return ListenableBuilder(
       listenable: customizer,
-      builder: (context, _) => _form(context),
+      builder: (context, _) => _fields(),
     );
   }
 
-  Widget _form(BuildContext context) {
+  Widget _fields() {
     final c = customizer;
     final groups = <String, List<ScadParam>>{};
     for (final q in c.params) {
       groups.putIfAbsent(q.group, () => []).add(q);
     }
-    final rendering = c.status == CustomizeStatus.rendering;
-    final theme = Theme.of(context);
-    final parsable = c.sidecarError == null;
-    final noSet = c.selectedSet == null;
-    final saveAndExport = parsable && (c.isDirty || noSet);
     return Column(
       key: const ValueKey('customize-section'),
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _setRow(context, c, parsable, noSet),
         for (final g in groups.entries)
           if (g.key.isEmpty)
             for (final q in g.value) _ParamField(customizer: c, param: q)
@@ -57,6 +51,40 @@ class ScadCustomizeSection extends StatelessWidget {
                 for (final q in g.value) _ParamField(customizer: c, param: q),
               ],
             ),
+      ],
+    );
+  }
+}
+
+/// The controls of the Customize form for one `.scad`: the parameter-set row,
+/// Generate / Export / Reset and the render error. Pinned under the details
+/// pane so they stay in view however many fields there are.
+class ScadCustomizeControls extends StatelessWidget {
+  const ScadCustomizeControls({super.key, required this.customizer});
+
+  final ScadCustomizer customizer;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: customizer,
+      builder: (context, _) => _controls(context),
+    );
+  }
+
+  Widget _controls(BuildContext context) {
+    final c = customizer;
+    final rendering = c.status == CustomizeStatus.rendering;
+    final theme = Theme.of(context);
+    final parsable = c.sidecarError == null;
+    final noSet = c.selectedSet == null;
+    final saveAndExport = parsable && (c.isDirty || noSet);
+    return Column(
+      key: const ValueKey('customize-controls'),
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _setRow(context, c, parsable, noSet),
         const SizedBox(height: 8),
         Wrap(
           spacing: 8,
@@ -97,7 +125,7 @@ class ScadCustomizeSection extends StatelessWidget {
             key: const ValueKey('customize-error'),
             margin: const EdgeInsets.only(top: 8),
             padding: const EdgeInsets.all(8),
-            constraints: const BoxConstraints(maxHeight: 240),
+            constraints: const BoxConstraints(maxHeight: 120),
             color: theme.colorScheme.surfaceContainerHighest,
             child: SingleChildScrollView(
               child: SelectableText(
